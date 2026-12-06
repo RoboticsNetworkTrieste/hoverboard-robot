@@ -24,12 +24,18 @@ Checked on 2026-11-02:
 | A kernel update restores the original device tree | Its README | No `apk upgrade` during the gates |
 | An archived kernel config (6.11, `gitlab.com` mirror) has `USB_NET_CDC_NCM`, `REGULATOR_QCOM_USB_VBUS`, `OVERLAY_FS`, `VETH`, `BRIDGE`, `NF_NAT`, namespaces and cgroups | pmaports | Good sign; Task 1 rechecks the current kernel before wiping |
 | A community guide reports WiFi problems on this phone, with no details | Headless install gist | Gate 1 tests WiFi; host mode leaves it as the only remote access |
+| USB OTG is listed as broken with the stock device tree | Device wiki | Expected: `poco-f1-usb-host` is the workaround |
+| With kernel 7.1 about 80% of boots hang at display init; some boots come up without modem and WiFi | Device wiki | Gate 1 counts boot attempts; a headless robot needs reliable unattended boots |
+| The modem, which also runs WiFi, goes offline at random (minutes to weeks after boot) and only a reboot recovers it | Device wiki | Gate 1 and Gate 5 watch for WiFi drops |
+| The charger driver reports charging when the battery is not charging | Device wiki | Charging is judged from the `capacity` trend and the USB power meter, not from `status` |
+| The rootfs goes to `userdata` (also the pmbootstrap default for fastboot) | Device wiki, pmbootstrap | Task 2 names the partition explicitly |
+| In fastboot the phone can drop off the USB bus and show "press any key to shutdown" | Observed on the development PC | Task 1 Step 6 disables USB LPM for the phone; this fixed it on 2026-12-06 |
 | `osrf/ros:humble-desktop` is amd64 only; `ros:humble` is amd64 and arm64 | Docker Hub manifests | Task 5 makes the base image selectable |
 | `ros-humble-nav2-bringup`, `slam-toolbox` and `robot-localization` exist for jammy arm64 | packages.ros.org | Navigation packages are available in the container |
 
 Not verified, checked by the steps below: Docker on this kernel, whether the battery charges in host mode, the current the phone can supply, exact `pmbootstrap init` prompts and package names.
 
-The official device wiki page could not be read while writing this plan. Read `https://wiki.nura.eco/wiki/Xiaomi_Poco_F1_(xiaomi-beryllium)` in a browser in Task 1 and report anything that contradicts this plan.
+The device wiki page (`https://wiki.nura.eco/wiki/Xiaomi_Poco_F1_(xiaomi-beryllium)`) was read on 2026-12-06; a copy is in `docs/Xiaomi POCO F1 (xiaomi-beryllium) - Nura Wiki.pdf`.
 
 ## Global Constraints
 
@@ -45,6 +51,7 @@ The official device wiki page could not be read while writing this plan. Read `h
 
 - **Keep the step-down output disconnected from the ESP 5V pin whenever the USB-C cable is plugged into the ESP.** LIDAR, IMU and level shifter HV stay on the step-down rail.
 - **Never connect a power bank, charger, Y-cable power input or PC to the phone port while the VBUS change is active** (`poco-vbus status` shows the node as present). Run `sudo poco-vbus revert --reboot` first.
+- **Charging with the VBUS change active: power the phone off first** (`sudo poweroff`, or a short press of the power button once `50-poco-powerkey.conf` is installed: postmarketOS ignores the key by default), then connect the charger. The charger powers the phone on: the bootloader has no charging screen of its own and boots postmarketOS with `androidboot.mode=charger` (enabled by `fastboot oem enable-charger-screen`). `poco-vbus-gate` then keeps the VBUS driver unloaded, so the port stays off and the phone charges. Both are set up in Task 3 Steps 5b and 5c, before the VBUS change.
 - Before connecting the phone to the PC for fastboot with the VBUS change active, power the phone off completely, then enter fastboot.
 - Do not connect the step-down rail to the phone or to the OTG cable. Task 6 measures the current this would need; the follow-up plan decides.
 
@@ -53,7 +60,9 @@ The official device wiki page could not be read while writing this plan. Read `h
 | Setup | Phone configuration | Cabling |
 |---|---|---|
 | **E** (external) | `poco-usb host` only | Phone -> Y-cable -> ESP; power bank on the Y-cable power input |
-| **P** (phone) | `poco-usb host` and `poco-vbus apply` | Phone -> OTG adapter -> ESP; no external source |
+| **P** (phone) | `poco-usb host` and `poco-vbus apply` | Phone -> OTG adapter (or USB-C to USB-C cable) -> ESP; no external source |
+
+Decided on 2026-12-06: only setup P is tested. The phone runs on its battery for short sessions and is charged from a wall charger while powered off; charging during operation is not needed. The ESP is powered by the phone exactly as it was by the development PC, with the same wiring.
 
 ### Prerequisite from the bring-up plan
 
@@ -64,8 +73,8 @@ Task 3 Steps 1-5 of `2026-10-25-hoverboard-bringup-and-navigation.md` add the `d
 | Item | Used for |
 |---|---|
 | USB-C to USB-A OTG adapter | Setup P |
-| USB-C OTG Y-cable with a separate power input, or a powered USB hub behind the OTG adapter | Setup E |
-| 5V USB power bank, at least 2 A | Setup E |
+| USB-C OTG Y-cable with a separate power input, or a powered USB hub behind the OTG adapter | Setup E (not tested) |
+| 5V USB power bank, at least 2 A | Setup E (not tested) |
 | USB-A to USB-C cable for the ESP | Tethering |
 | Multimeter, USB power meter | VBUS and current |
 
@@ -90,6 +99,9 @@ tools/docker-humble/Dockerfile      modify: selectable base image
 tools/docker-humble/compose.yaml    modify: pass the base image to the build
 tools/docker-humble/README.md       modify: document it
 tools/phone/log_health.sh           create: battery, temperature and CPU log for Gate 5
+tools/phone/poco-vbus-gate.conf     create: keeps the VBUS driver from loading on its own
+tools/phone/poco-vbus-gate.service  create: loads it only on a boot not started by a charger
+tools/phone/50-poco-powerkey.conf   create: a short press of the power key powers off cleanly
 ```
 
 ---
@@ -98,11 +110,11 @@ tools/phone/log_health.sh           create: battery, temperature and CPU log for
 
 No gate. Android stays usable until the end of this task.
 
-- [ ] **Step 1: Read the device wiki page**
+- [x] **Step 1: Read the device wiki page**
 
 Open `https://wiki.nura.eco/wiki/Xiaomi_Poco_F1_(xiaomi-beryllium)` in a browser. Report what it says about USB OTG, WiFi, charging and the panel variants, and anything that contradicts this plan.
 
-- [ ] **Step 2: Install the tools (PC)**
+- [x] **Step 2: Install the tools (PC)**
 
 ```bash
 sudo apt install fastboot git openssl python3
@@ -113,7 +125,7 @@ pmbootstrap --version
 ```
 Expected: a `3.x` version. Do not use the `pmbootstrap` package from PyPI (2.1.0, from 2023).
 
-- [ ] **Step 3: Configure pmbootstrap (PC)**
+- [x] **Step 3: Configure pmbootstrap (PC)**
 
 Run: `pmbootstrap init`, with these answers:
 
@@ -123,25 +135,30 @@ Run: `pmbootstrap init`, with these answers:
 | Vendor / codename | `xiaomi` / `beryllium` |
 | Kernel variant | `tianma` (corrected in Task 2 if the phone has the other panel) |
 | User | `robot` |
-| User interface | `none` |
+| User interface | `console` (`none` lacks NetworkManager, WiFi setup and chrony) |
 | Other questions | the default |
 
 Note the init system offered and the kernel package. Expected kernel: `linux-postmarketos-qcom-sdm845`. If it is another package, stop and report: the scripts require this one.
 
-- [ ] **Step 4: Check the current kernel options, without touching the phone (PC)**
+- [x] **Step 4: Check the current kernel options, without touching the phone (PC)**
 
 ```bash
-pmbootstrap kconfig check --containers linux-postmarketos-qcom-sdm845
+pmbootstrap kconfig check -k --categories containers linux-postmarketos-qcom-sdm845
 grep -E '^CONFIG_(USB_NET_CDC_NCM|REGULATOR_QCOM_USB_VBUS|OVERLAY_FS|VETH|BRIDGE)=' \
   "$(pmbootstrap config work)"/cache_git/pmaports/device/community/linux-postmarketos-qcom-sdm845/config-*
 ```
-Expected: the check passes and all five options are `y` or `m`. Report the result to the user before going on. If an option is missing, the phone can still be tried, but Gate 2 or Gate 4 is then expected to fail; the user decides. If `--containers` is not accepted, read `pmbootstrap kconfig check --help` and use the equivalent option.
+Expected: the check passes and all five options are `y` or `m`. Report the result to the user before going on. If an option is missing, the phone can still be tried, but Gate 2 or Gate 4 is then expected to fail; the user decides.
+- [x] **Step 5: Keep a way back to Android** (2026-12-06: phone new and on the latest MIUI; ROM download deferred, it can be fetched later)
 
-- [ ] **Step 5: Keep a way back to Android**
+Copy away any phone data to keep (none if the phone is new or reset). Install all Android system updates: the wiki recommends the latest MIUI firmware (V12.0.3.0). Download the latest fastboot ROM (`.tgz`) for `beryllium` from Xiaomi and keep it on the PC: Xiaomi's MiFlash tool restores Android with it.
 
-Copy away any phone data to keep. Install all Android system updates. Download the latest fastboot ROM (`.tgz`) for `beryllium` from Xiaomi and keep it on the PC: Xiaomi's MiFlash tool restores Android with it.
+- [x] **Step 6: Check the bootloader (PC)**
 
-- [ ] **Step 6: Check the bootloader (PC)**
+If the phone drops off the bus in fastboot ("press any key to shutdown" on its screen, `usb ... disconnect` in `journalctl -k`), disable USB Link Power Management for it before connecting. This is the Linux equivalent of the Windows `usbflags` registry fix and lasts until the PC reboots:
+```bash
+echo '18d1:d00d:k' | sudo tee /sys/module/usbcore/parameters/quirks
+```
+If it still drops, try a USB 2.0 hub between the PC and the phone.
 
 Power off the phone, hold Power and Volume Down until the FASTBOOT screen appears, connect it to the PC.
 Run: `fastboot getvar product 2>&1 | head -1` and `fastboot oem device-info`
@@ -152,40 +169,41 @@ If it is locked, unlock it with Xiaomi's Mi Unlock tool (Windows, needs a Mi acc
 
 ### Task 2: Gate 1, postmarketOS runs and stays reachable over WiFi
 
-**Pass:** the phone boots postmarketOS, joins the WiFi and stays reachable over WiFi SSH for 30 minutes with no reboot, with ping loss under 5% and no long gap.
+**Pass:** the phone boots postmarketOS, joins the WiFi and stays reachable over WiFi SSH for 30 minutes with no reboot, with ping loss under 5% and no long gap. Record how many boot attempts each boot needed: frequent hangs make the phone unfit for a robot even if the gate passes.
 
-- [ ] **Step 1: Build the image (PC)**
+- [x] **Step 1: Build the image (PC)**
 
 All packages go in now because no upgrade is allowed after host mode is set.
 Run:
 ```bash
-pmbootstrap install --add bash,docker,docker-cli-compose,dtc,i2c-tools,networkmanager,networkmanager-cli,networkmanager-wifi,python3,rsync,stress-ng,usbutils
+pmbootstrap install --add bash,docker,docker-cli-compose,dtc,i2c-tools,iw,networkmanager,networkmanager-cli,networkmanager-wifi,python3,rsync,stress-ng,usbutils
 ```
 Set the user password when asked. Expected: `install` finishes with no error. If a package name is not found, find the right name with `pmbootstrap chroot -- apk search <name>`, report it and retry.
 
-- [ ] **Step 2: Flash (PC, ask the user first: this wipes the phone)**
+- [x] **Step 2: Flash (PC, ask the user first: this wipes the phone)** (2026-12-06: first boot came up at the first attempt)
 
 With the phone in fastboot mode:
 ```bash
-pmbootstrap flasher flash_rootfs
+pmbootstrap flasher flash_rootfs --partition userdata
 pmbootstrap flasher flash_kernel
 fastboot erase dtbo
 fastboot reboot
 ```
-Expected: the phone reboots. The screen stays blank with UI `none`; the first boot takes 1 to 2 minutes.
+Always reboot with `fastboot reboot`, never with the power button: data may still be written and the phone may then hang on the logo.
+Expected: the phone reboots; the first boot takes 1 to 2 minutes. If `172.16.42.1` does not answer within 3 minutes, the boot hung (see Known facts): hold Power for about 10 s to force a reboot and count the attempts.
 
-- [ ] **Step 3: Log in over USB (PC)**
+- [x] **Step 3: Log in over USB (PC)** (2026-12-06: Nura edge, kernel 7.1.0-rc1-sdm845, systemd)
 
 Keep the phone connected to the PC.
 Run: `ping -c 3 172.16.42.1; ssh robot@172.16.42.1 'cat /etc/os-release | head -3; uname -r; test -d /run/systemd/system && echo systemd || echo openrc'`
 Expected: replies, then distribution, kernel version and init system. Note them.
 
-- [ ] **Step 4: Check the panel variant (phone)**
+- [x] **Step 4: Check the panel variant (phone)** (2026-12-06: Tianma, matches the kernel variant)
 
 Run: `sudo i2cget -y 14 0x38 0x00; tr -d '\0' < /proc/device-tree/model; echo`
 An answer from `0x38` means the EBBG variant; no answer means Tianma. If it does not match the kernel variant, run `sudo apk add device-xiaomi-beryllium-kernel-ebbg` (or `-tianma`) and reboot. This needs internet on the phone, so do it after Step 5 if needed. Note the variant.
 
-- [ ] **Step 5: Join the WiFi (phone)**
+- [x] **Step 5: Join the WiFi (phone)** (2026-12-06: NetworkManager already enabled by UI `console`; dual-band SSID needed `band bg`, see below)
 
 Enable the `networkmanager` service as in "Where each step runs". Then:
 ```bash
@@ -193,19 +211,20 @@ sudo nmcli --ask device wifi connect "<SSID>"
 ip -br addr show wlan0
 ```
 Expected: an address on `wlan0`, which is `<PHONE>`. Reserve it in the router if possible.
+If it does not connect, check `sudo dmesg | grep -i vht`: `bad VHT capabilities` or `80 MHz not supported` mean the regulatory region is wrong; check it with `iw reg get` and set the router to 20 MHz channels. If the connection drops when the router moves to 5 GHz, run `sudo nmcli connection modify "<SSID>" 802-11-wireless.band bg`.
 
-- [ ] **Step 6: Key login over WiFi (PC)**
+- [x] **Step 6: Key login over WiFi (PC)** (2026-12-06: key copied over USB with `ssh-copy-id`, works over WiFi)
 
 Disconnect the USB cable.
 Run: `ssh-copy-id robot@<PHONE> && ssh robot@<PHONE> uptime`
 Expected: login without a password. If the connection is refused while WiFi is up, the firewall may block it: over USB, check `sudo nft list ruleset` and report.
 
-- [ ] **Step 7: Check that WiFi returns after a reboot (phone)**
+- [x] **Step 7: Check that WiFi returns after a reboot (phone)** (2026-12-06: 2 of 2 reboots came back unattended, in under 1 min; the user stopped at 2)
 
 Run: `sudo reboot`, then from the PC, after 2 minutes: `ssh robot@<PHONE> uptime`
-Expected: reachable with no intervention. Host mode makes this the only remote access, so do not go on if it fails.
+Expected: reachable with no intervention. Host mode makes this the only remote access, so do not go on if it fails. Repeat the reboot 5 times and record how many come back without a forced reboot.
 
-- [ ] **Step 8: Run the gate (PC)**
+- [x] **Step 8: Run the gate (PC)** (2026-12-06: stopped by the user after 12.6 min instead of 30)
 
 Run: `ping -i 1 -c 1800 <PHONE> | tail -2; ssh robot@<PHONE> uptime`
 Expected: `uptime` longer than 30 minutes, ping loss under 5%. Record the loss, then record Gate 1.
@@ -214,11 +233,11 @@ Expected: `uptime` longer than 30 minutes, ping loss under 5%. Record the loss, 
 
 ### Task 3: Gate 2, the phone is a USB host and sees the ESP network
 
-**Pass:** in setup E or in setup P, the ESP network interface appears on the phone, gets `192.168.7.2` and answers 100 pings with 0% loss; it returns after 5 replugs and after a phone reboot.
+**Pass:** in setup P (setup E is not tested, see Power setups), the ESP network interface appears on the phone, gets `192.168.7.2` and answers 100 pings with 0% loss; it returns after 5 replugs and after a phone reboot.
 
 Host mode disables the USB login at `172.16.42.1`, so WiFi is the only remote access from here on. The FASTBOOT screen always remains reachable with Power and Volume Down.
 
-- [ ] **Step 1: Save the current boot image (PC)**
+- [x] **Step 1: Save the current boot image (PC)** (2026-12-06: `/boot/boot.img` is world-readable, copied with `scp`; same checksum as the image flashed by pmbootstrap)
 
 The backups made by the scripts stay on the phone, where they are useless if it no longer boots.
 ```bash
@@ -229,7 +248,7 @@ sha256sum ~/phone-images/boot-backup/boot-pre-usb.img
 ```
 Expected: both checksums match. If `/boot/boot.img` does not exist, stop and report: there is no way back from fastboot without this image. The way back is `fastboot flash boot ~/phone-images/boot-backup/boot-pre-usb.img`.
 
-- [ ] **Step 2: Copy the scripts at the reviewed commit (PC)**
+- [x] **Step 2: Copy the scripts at the reviewed commit (PC)** (2026-12-06: installed in `/usr/local/bin`; Tianma DTB, `peripheral`, no VBUS node)
 
 The scripts only edit the device tree in `/boot/dtbs/qcom`, run `mkinitfs` and optionally reboot. This was checked at commit `3941b98633`, so use that commit.
 ```bash
@@ -237,17 +256,18 @@ BASE=https://raw.githubusercontent.com/PiotrTopa/poco-f1-usb-host/3941b98633
 mkdir -p ~/phone-images/poco-usb-host && cd ~/phone-images/poco-usb-host
 curl -fsSO $BASE/poco-usb && curl -fsSO $BASE/poco-vbus
 scp poco-usb poco-vbus robot@<PHONE>:
-ssh -t robot@<PHONE> 'sudo install -m 0755 poco-usb poco-vbus /usr/local/sbin/ && sudo poco-usb status; sudo poco-vbus status'
+ssh -t robot@<PHONE> 'sudo install -m 0755 poco-usb /usr/local/bin/poco-usb && sudo install -m 0755 poco-vbus /usr/local/bin/poco-vbus && sudo /usr/local/bin/poco-usb status; sudo /usr/local/bin/poco-vbus status'
 ```
+Busybox `install` takes one file at a time. If `sudo poco-usb` is not found, `/usr/local/bin` is not in the sudo path: use the full path in all later commands.
 Expected: the printed DTB matches the variant of Task 2 Step 4, `live dr_mode` is `peripheral`, `DTB node present` is `no`. If the DTB is wrong, prefix the commands with `POCO_DTB=/boot/dtbs/qcom/sdm845-xiaomi-beryllium-<variant>.dtb`.
 
-- [ ] **Step 3: Switch to host mode (phone, ask the user first)**
+- [x] **Step 3: Switch to host mode (phone, ask the user first)** (2026-12-06: `host` live and in the DTB, xHCI root hubs present. The first boot after the switch had no WiFi: `ath10k_snoc ... could not probe fw (-110)`, the known WiFi start failure, unrelated to USB; a forced reboot fixed it)
 
 Run: `sudo poco-usb host --reboot`
 After the reboot, run: `sudo poco-usb status`
 Expected: `live dr_mode` and `device-tree dr_mode` are `host`, `USB role (live)` is `HOST`. If the phone does not come back within 3 minutes, flash the saved image as in Step 1.
 
-- [ ] **Step 4: Setup E, external power**
+- [ ] **Step 4: Setup E, external power** (skipped: setup P only)
 
 ESP on the bench, connected to nothing else. Connect the power bank to the Y-cable power input and the Y-cable to the phone. Before connecting the ESP, measure the voltage on the Y-cable USB port: 4.75 V to 5.25 V. Connect the ESP.
 Run (phone):
@@ -258,10 +278,35 @@ ip -br addr
 ```
 Expected: an Espressif device (vendor `303a`), a new interface with MAC `02:48:42:00:07:02` (`<ESP_IF>`) and the address `192.168.7.2` from the ESP DHCP server. If the interface exists with no address, run `sudo nmcli device connect <ESP_IF>`. If there is no interface, run `sudo modprobe cdc_ncm; dmesg | tail -30` and report.
 
-- [ ] **Step 5: Ping in setup E (phone)**
+- [ ] **Step 5: Ping in setup E (phone)** (skipped: setup P only; this slot is used for the charger check below)
+
+- [x] **Step 5b: Charger screen, before enabling VBUS (PC and phone)** (2026-12-06: enabled; with the charger the phone still boots postmarketOS, with `androidboot.mode=charger` on the kernel command line. The bootloader has no charging screen: Step 5c handles it)
+
+With the VBUS change not yet applied, power the phone off (`sudo poweroff`), enter fastboot, connect it to the PC and run `fastboot oem enable-charger-screen; fastboot oem device-info`. Expected: `Charger screen enabled: true`. Run `fastboot reboot` and check that the phone returns over WiFi. Then power it off again, connect a wall charger and check that it shows the charging screen and does not boot postmarketOS (no reply from `<PHONE>` after 3 minutes). Disconnect the charger, power the phone on with the power button.
+If the phone still boots postmarketOS on the charger, report it: the charging procedure in the safety rules must then change before Step 6.
+
+- [x] **Step 5c: Keep VBUS off on charger boots (PC and phone, before Step 6)** (2026-12-06: all four checks as expected; charging 43% to 49% in 10 min in charger mode; power key drop-in installed)
+
+The VBUS driver `qcom_usb_vbus-regulator` is a module loaded from the rootfs, not from the initramfs. `poco-vbus-gate.conf` blacklists it; `poco-vbus-gate.service` loads it only when the kernel command line has no `androidboot.mode=charger` and no source powers the port at boot (`pmi8998-charger/online` is `0`). Install (from the repo root):
+```bash
+scp tools/phone/poco-vbus-gate.conf tools/phone/poco-vbus-gate.service robot@<PHONE>:
+ssh -t robot@<PHONE> 'sudo install -m 0644 poco-vbus-gate.conf /etc/modprobe.d/poco-vbus-gate.conf && sudo install -m 0644 poco-vbus-gate.service /etc/systemd/system/poco-vbus-gate.service && sudo systemctl daemon-reload && sudo systemctl enable poco-vbus-gate.service'
+```
+Check after each boot:
+```bash
+ssh robot@<PHONE> 'tr " " "\n" < /proc/cmdline | grep androidboot.mode; systemctl show -p ConditionResult -p ActiveState poco-vbus-gate; grep -c qcom_usb_vbus /proc/modules'
+```
+1. Normal boot (`sudo reboot`). Expected: no `androidboot.mode` line, `ConditionResult=yes`, `ActiveState=active`, module count `1`.
+2. Charger boot: `sudo poweroff`, connect the wall charger, wait for the phone to come back over WiFi. Expected: `androidboot.mode=charger`, `ConditionResult=no`, `ActiveState=inactive`, module count `0`. Check that `capacity` in the battery folder of `/sys/class/power_supply` rises over 10 minutes.
+3. Normal boot with the charger still connected: `sudo reboot`. Expected: no `androidboot.mode` line, `ActiveState=inactive` (skipped by `ExecCondition`), module count `0`.
+Power key (optional): `scp tools/phone/50-poco-powerkey.conf robot@<PHONE>:` then `ssh -t robot@<PHONE> 'sudo install -D -m 0644 50-poco-powerkey.conf /etc/systemd/logind.conf.d/50-poco-powerkey.conf'`; it applies from the next boot.
+
+4. Disconnect the charger and check `cat /sys/class/power_supply/pmi8998-charger/online` is `0` with nothing on the port; then `sudo reboot` and repeat check 1.
+
+Without the VBUS change the module has no device to drive, so these checks are harmless. Do not go to Step 6 unless both give the expected result.
 
 Run: `ping -c 100 -i 0.2 192.168.7.1 | tail -2`
-Expected: 0% loss. Note the max RTT (2.3 ms on the development PC). Also note `status` and `capacity` in the battery folder of `/sys/class/power_supply`: they show whether the phone charges in this setup.
+Expected: 0% loss. Note the max RTT (2.3 ms on the development PC). Also note `capacity` in the battery folder of `/sys/class/power_supply`, and again after 10 minutes: a rising value shows the phone charges in this setup. `status` is not reliable on this phone.
 
 - [ ] **Step 6: Setup P, phone power (ask the user first)**
 
@@ -271,9 +316,9 @@ After the reboot, run: `sudo poco-vbus status`
 Expected: `DTB node present: yes`, `regulator ... state=enabled`.
 Plug the OTG adapter into the phone and measure on its USB port: 4.75 V to 5.25 V. If the voltage is outside this range, do not connect the ESP, and report.
 Connect the ESP through the USB power meter, then repeat the commands of Steps 4 and 5.
-Expected: the same results as setup E. Note the ESP current. In this setup the phone runs only on its battery.
+Expected: an Espressif device (vendor `303a`), a new interface with MAC `02:48:42:00:07:02` (`<ESP_IF>`) and the address `192.168.7.2`, and 0% loss as described in Steps 4 and 5. Note the ESP current. In this setup the phone runs only on its battery.
 
-- [ ] **Step 7: Choose the setup for the next gates**
+- [ ] **Step 7: Choose the setup for the next gates** (decided: P; only check the status below)
 
 Use E if it worked, otherwise P. If E is chosen, disconnect the OTG adapter and run `sudo poco-vbus revert --reboot` **before** connecting the Y-cable or anything external.
 Run: `sudo poco-usb status; sudo poco-vbus status`
@@ -400,7 +445,7 @@ Expected: `/scan` about 7 Hz, `/odom` steady, `/imu/data` steady, with rates clo
 
 The 1-hour threshold is a starting value: the user can change it. The stress load only stands in for SLAM and Nav2, which do not exist yet. The real load is checked once Task 11 of the bring-up plan is done.
 
-If both power setups passed Gate 2, run Steps 3 to 6 once for each, following the safety rules when switching: setup E shows whether external power can keep the phone charged, setup P shows the autonomy on the battery alone.
+Run in setup P only (see Power setups): it shows the autonomy on the battery alone.
 
 **Files:**
 - Create: `tools/phone/log_health.sh`
@@ -448,7 +493,7 @@ Run (PC): repeat the `rsync` of Task 4 Step 1.
 
 - [ ] **Step 3: Start from a known state**
 
-Charge the phone above 80% and note the level. Charge it only with the VBUS change reverted (see the safety rules). Connect the robot as in Task 4 Step 2; in setup E, put the USB power meter between the power bank and the Y-cable; in setup P, between the OTG adapter and the ESP. Start the bridge and the LIDAR driver as in Task 5 Steps 5 and 6.
+Charge the phone above 80% and note the level. Charge it only while powered off (see the safety rules). Connect the robot as in Task 4 Step 2; in setup E, put the USB power meter between the power bank and the Y-cable; in setup P, between the OTG adapter and the ESP. Start the bridge and the LIDAR driver as in Task 5 Steps 5 and 6.
 
 - [ ] **Step 4: Run 30 minutes under load (phone, three more SSH shells)**
 
@@ -473,7 +518,7 @@ Expected: `0` `CMD_TIMEOUT`, `lost` under 0.1%.
 
 Run: `head -2 ~/g5_load.csv; tail -1 ~/g5_load.csv`
 Compute `drop_pct_per_hour = 2 * (capacity_start - capacity_end)` and `autonomy_h = 100 / drop_pct_per_hour`. If the capacity did not fall, the autonomy condition passes as long as the external input stays connected. If `capacity_pct` is `-`, use `voltage_uv` and `status` and report that no percentage is available.
-Report for each setup: whether `status` shows `Charging`, the `current_ua` sign, the peak temperature, the `cpu4_khz` at the end against `cpuinfo_max_freq`, and the power meter current. In setup E, this current decides whether the robot step-down can feed the phone in the final setup: compare it with the rating of the DSN-mini-360 module plus the LIDAR and IMU consumption. Record Gate 5.
+Report for each setup: the `capacity` trend (`status` is not reliable on this phone), the `current_ua` sign, the peak temperature, the `cpu4_khz` at the end against `cpuinfo_max_freq`, and the power meter current. In setup E, this current decides whether the robot step-down can feed the phone in the final setup: compare it with the rating of the DSN-mini-360 module plus the LIDAR and IMU consumption. Record Gate 5.
 
 ---
 
@@ -504,7 +549,7 @@ Fill in while running the plan.
 
 | Gate | Date | Result | Measurements |
 |---|---|---|---|
-| 1. postmarketOS and WiFi | | | channel, kernel, panel, init system, ping loss |
+| 1. postmarketOS and WiFi | 2026-12-06 | Pass (shortened run: 758 pings, 12.6 min, by user decision) | edge, `7.1.0-rc1-sdm845`, Tianma, systemd; 3 of 3 boots at the first attempt; 2 of 2 reboots recovered; ping loss 0 (the one unanswered ping was cut by the stop), no gap, no reboot, no WiFi disconnect; RTT median 142 ms, p90 205 ms, max 305 ms on 2.4 GHz ch 13, -65 to -76 dBm, power save off (PC to router: 7 ms). WiFi needs `band bg`: roaming to 5 GHz hung the WiFi firmware |
 | 2. USB host and ESP network | | | setup E result, setup P result, max RTT, ESP current, replugs, charging in setup E |
 | 3. Link quality | | | setup used, lost / received, `CMD_TIMEOUT`, stop time |
 | 4. ROS2 container | | | build time, `/scan`, `/odom`, `/imu/data` rates |

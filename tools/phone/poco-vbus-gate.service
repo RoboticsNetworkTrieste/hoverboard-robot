@@ -1,0 +1,19 @@
+# Install as /etc/systemd/system/poco-vbus-gate.service on the phone.
+# Turns on the 5 V output of the USB port (poco-vbus) only on a normal boot.
+# A charger connected to the powered-off phone boots it with androidboot.mode=charger:
+# the output then stays off, so the phone boost never drives VBUS against the charger.
+# It also stays off if any source already powers the port at boot (charger, PC, or
+# the ESP fed from the step-down); a missing or unreadable charger node also keeps it off.
+[Unit]
+Description=Enable USB VBUS output unless booted by a charger
+ConditionKernelCommandLine=!androidboot.mode=charger
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/grep -qx 0 /sys/class/power_supply/pmi8998-charger/online
+ExecStart=/usr/sbin/modprobe qcom_usb_vbus_regulator
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
