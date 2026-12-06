@@ -356,7 +356,7 @@ grep -m3 -E 'HOVER_OK|IMU_OK' ~/g3.log
 ```
 Expected: `0` `CMD_TIMEOUT`; a `datagrams:` line with `lost` under 0.1%; status lines with `HOVER_OK` and `IMU_OK`. If there is no telemetry at all while ping works, check the firewall with `sudo nft list ruleset` and report.
 
-- [ ] **Step 4: Link cut (wheels lifted, hand near the power button)** (postponed by the user on 2026-12-06)
+- [x] **Step 4: Link cut (wheels lifted, hand near the power button)** (2026-12-06: run by one script, link down after 8 s for 5 s. The wheels stopped at once by eye; the ticks advanced 12 more after the last datagram, about 0.4 s at the 30 ticks/s of command 100. `link_probe` got no network error and kept sending, so the wheels turned again when the link returned: the ESP obeys fresh commands. DHCP gave `192.168.7.2` again, ping 0% loss)
 
 Run (phone, shell 1): `python3 -m hoverboard_bridge.link_probe --host 192.168.7.1 --left 100 --right 100 --duration 30`
 While the wheels turn, run (phone, shell 2): `sudo ip link set <ESP_IF> down`
@@ -552,7 +552,7 @@ Fill in while running the plan.
 |---|---|---|---|
 | 1. postmarketOS and WiFi | 2026-12-06 | Pass (shortened run: 758 pings, 12.6 min, by user decision) | edge, `7.1.0-rc1-sdm845`, Tianma, systemd; 3 of 3 boots at the first attempt; 2 of 2 reboots recovered; ping loss 0 (the one unanswered ping was cut by the stop), no gap, no reboot, no WiFi disconnect; RTT median 142 ms, p90 205 ms, max 305 ms on 2.4 GHz ch 13, -65 to -76 dBm, power save off (PC to router: 7 ms). WiFi needs `band bg`: roaming to 5 GHz hung the WiFi firmware |
 | 2. USB host and ESP network | 2026-12-06 | Pass in setup P (setup E not tested) | ESP `303a:4000` via `cdc_ncm`, `192.168.7.2` by DHCP; 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms (PC: 2.3 / 3.9 ms); 3 of 3 replugs and 1 reboot with the ESP connected recovered; port voltage and ESP current not measured (no tool reached the pins, no power meter); battery 46% to 35% in about 1 h of bench work. Open: since host mode, WiFi failed to start on 2 boots (`ath10k ... -110`) and 1 boot hung at the logo and rebooted by itself; with the phone reachable only over WiFi, unattended boots are not yet reliable |
-| 3. Link quality | 2026-12-06 | Pass for the measurement; link cut (Step 4) still to do | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; stop time not measured yet |
+| 3. Link quality | 2026-12-06 | Pass | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; link cut: wheels stopped at once by eye, about 0.4 s from the ticks; link back by itself |
 | 4. ROS2 container | 2026-12-06 | Pass | `tools/docker-phone` (`ros:humble`, arm64): image and workspace build 691 s, image 3.37 GB; `/scan` 7.0 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz, the same as on the development PC (7.0 / 50 / 50.2); load average 0.85 on 8 cores with the bridge and the LIDAR driver |
 | 5. Load, temperature, power | | | per setup: `/scan` rate, lost, peak temperature, `cpu4` end/max, charging, power meter current, autonomy |
 

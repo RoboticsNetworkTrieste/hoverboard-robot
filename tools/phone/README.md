@@ -41,7 +41,7 @@ If the phone drops off the bus in fastboot ("press any key to shutdown"), disabl
 step 3), user `robot`, user interface `console`, defaults for the rest. The kernel must be
 `linux-postmarketos-qcom-sdm845`.
 ```bash
-pmbootstrap install --add bash,docker,docker-cli-compose,dtc,i2c-tools,iw,networkmanager,networkmanager-cli,networkmanager-wifi,python3,rsync,stress-ng,usbutils
+pmbootstrap install --add bash,docker,docker-cli-compose,dtc,git,i2c-tools,iw,networkmanager,networkmanager-cli,networkmanager-wifi,openssh-client-default,python3,rsync,stress-ng,usbutils
 ```
 Power off the phone, hold Power and Volume Down for the FASTBOOT screen, connect it to the PC:
 ```bash
@@ -75,8 +75,8 @@ The bootloader has no charging screen of its own: with a charger the phone boots
 
 ## 5. Port and power key configuration (from the repo root)
 ```bash
-scp tools/phone/poco-vbus-gate.conf tools/phone/poco-vbus-gate.service tools/phone/50-poco-powerkey.conf robot@<PHONE>:
-ssh -t robot@<PHONE> 'sudo install -m 0644 poco-vbus-gate.conf /etc/modprobe.d/ &&
+scp tools/phone/poco-vbus-gate.conf tools/phone/poco-vbus-gate.service tools/phone/50-poco-powerkey.conf robot@<PHONE>:/tmp/
+ssh -t robot@<PHONE> 'cd /tmp && sudo install -m 0644 poco-vbus-gate.conf /etc/modprobe.d/ &&
   sudo install -m 0644 poco-vbus-gate.service /etc/systemd/system/ &&
   sudo install -D -m 0644 50-poco-powerkey.conf /etc/systemd/logind.conf.d/50-poco-powerkey.conf &&
   sudo systemctl daemon-reload && sudo systemctl enable poco-vbus-gate.service'
@@ -101,8 +101,8 @@ The scripts of [`poco-f1-usb-host`](https://github.com/PiotrTopa/poco-f1-usb-hos
 ```bash
 BASE=https://raw.githubusercontent.com/PiotrTopa/poco-f1-usb-host/3941b98633
 curl -fsSO $BASE/poco-usb && curl -fsSO $BASE/poco-vbus
-scp poco-usb poco-vbus robot@<PHONE>:
-ssh -t robot@<PHONE> 'sudo install -m 0755 poco-usb /usr/local/bin/poco-usb && sudo install -m 0755 poco-vbus /usr/local/bin/poco-vbus'
+scp poco-usb poco-vbus robot@<PHONE>:/tmp/
+ssh -t robot@<PHONE> 'cd /tmp && sudo install -m 0755 poco-usb /usr/local/bin/poco-usb && sudo install -m 0755 poco-vbus /usr/local/bin/poco-vbus'
 ssh -t robot@<PHONE> 'sudo /usr/local/bin/poco-usb host --reboot'
 ```
 `/usr/local/bin` is not in the sudo path: always use the full path. After the reboot,
@@ -124,10 +124,25 @@ Expected: `303a:4000 Espressif Device`, an interface with `192.168.7.2`, replies
 ## 9. Docker and the project
 ```bash
 ssh -t robot@<PHONE> 'sudo systemctl enable --now docker && sudo addgroup robot docker'
-rsync -a --exclude build --exclude install --exclude log --exclude __pycache__ ros2 tools scripts robot@<PHONE>:hoverboard-robot/
 ```
-The phone has no `git`: copy the repo again with the same `rsync` after every change. Then build and use the
-container as described in [`tools/docker-phone/README.md`](../docker-phone/README.md).
+The repository is private: the phone reads it with its own key. On the phone:
+```bash
+ssh-keygen -t ed25519 -N "" -C "hoverboard-robot phone deploy key" -f ~/.ssh/hoverboard_deploy
+printf 'Host github.com\n    IdentityFile ~/.ssh/hoverboard_deploy\n    IdentitiesOnly yes\n' >> ~/.ssh/config
+echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+cat ~/.ssh/hoverboard_deploy.pub
+```
+Add the printed key in the GitHub repository under Settings > Deploy keys, without write access (not in your
+account keys: that would open all your repositories to the phone). `ssh -T git@github.com` must then greet the
+repository, not a user. Clone only the folders the phone uses:
+```bash
+git clone --filter=blob:none --sparse --branch develop git@github.com:RoboticsNetworkTrieste/hoverboard-robot.git
+cd hoverboard-robot && git sparse-checkout set ros2 tools scripts
+```
+Update with `git pull`. To try uncommitted changes from the PC, copy them over the clone (from the repo root):
+`rsync -a --exclude build --exclude install --exclude log --exclude __pycache__ ros2 tools scripts robot@<PHONE>:hoverboard-robot/`;
+`git checkout . && git clean -fd` on the phone drops them. Then build and use the container as described in
+[`tools/docker-phone/README.md`](../docker-phone/README.md).
 
 ## Known issues
 | Symptom | What to do |
