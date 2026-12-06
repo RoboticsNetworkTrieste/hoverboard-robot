@@ -1,7 +1,7 @@
 # ROS2
 
 ROS2 Humble packages for the hoverboard robot. Everything runs in the Docker container from
-[`tools/docker-humble`](../tools/docker-humble/README.md), so ROS2 is not needed on the host.
+[`tools/docker-pc`](../tools/docker-pc/README.md), so ROS2 is not needed on the host.
 
 | Package | Content |
 |---|---|
@@ -10,7 +10,7 @@ ROS2 Humble packages for the hoverboard robot. Everything runs in the Docker con
 
 ## Before the first run
 1. Flash the mainboard and the ESP32-S3, and wire the robot (see the [main README](../README.md)).
-2. Build the container image, once: `tools/docker-humble/run.sh --build`.
+2. Build the container image, once: `tools/docker-pc/run.sh --build`.
 3. Connect the PC to the ESP by USB: disconnect the step-down output from the ESP 5V pin first, then plug in the USB-C
    cable and switch the hoverboard on. Check the link with `ping 192.168.7.1`.
 
@@ -54,7 +54,7 @@ If the scan does not line up, drive a little with `scripts/teleop.sh` until the 
 | `scripts/teleop.sh` | `ros2 run teleop_twist_keyboard teleop_twist_keyboard` |
 
 RViz starts when a display is available; `RVIZ=false scripts/start_mapping.sh` disables it.
-The launch files of `hoverboard_bringup`, which can also be run from a container shell (`tools/docker-humble/run.sh`):
+The launch files of `hoverboard_bringup`, which can also be run from a container shell (`tools/docker-pc/run.sh`):
 
 | Launch file | Starts | Arguments |
 |---|---|---|
@@ -103,7 +103,7 @@ Start the bridge alone in a container shell, after `colcon build --symlink-insta
 
 ## Tests
 ```
-tools/docker-humble/run.sh bash -c "cd /ws/src/hoverboard_bridge && python3 -m pytest test -q"
+tools/docker-pc/run.sh bash -c "cd /ws/src/hoverboard_bridge && python3 -m pytest test -q"
 ```
 
 ## Known limitations

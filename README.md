@@ -19,7 +19,7 @@ STL-50B2 LIDAR ------UART----+                                    bridge, EKF, s
 | [`ros2/`](ros2/) | ROS2 packages: usage, calibration, troubleshooting |
 | [`scripts/`](scripts/) | Start the robot in mapping or navigation mode, save a map, drive by keyboard |
 | [`hoverboard/`](hoverboard/) | Mainboard firmware (submodule) and its configuration patch |
-| [`tools/`](tools/) | ROS2 Docker container; bench tests: Arduino UART link test, LIDAR viewer |
+| [`tools/`](tools/) | ROS2 Docker containers for the PC (`docker-pc`) and the on-board phone (`docker-phone`); phone setup (`phone`); bench tests: Arduino UART link test, LIDAR viewer |
 | [`docs/`](docs/) | Hardware notes and pictures |
 
 ## Quick start
@@ -28,9 +28,12 @@ First setup, once:
 2. Build and flash the [hoverboard mainboard firmware](#hoverboard-mainboard-firmware).
 3. Wire the robot ([`esp32s3/README.md`](esp32s3/README.md#wiring)), then build and flash the
    [ESP32-S3 firmware](#esp32-s3-firmware).
-4. Build the ROS2 container: `tools/docker-humble/run.sh --build`.
+4. Build the ROS2 container: `tools/docker-pc/run.sh --build`.
 5. Connect the PC to the ESP by USB and check it with `ping 192.168.7.1`
    (details in [`ros2/README.md`](ros2/README.md#before-the-first-run)).
+
+To run ROS2 on the robot itself, a Pocophone F1 with postmarketOS can take the PC's place, still linked to the ESP
+by USB: see [`tools/phone/README.md`](tools/phone/README.md) (under test).
 
 Then run the robot, from the repo root:
 ```

@@ -1,6 +1,10 @@
 # Shared by the scripts in this folder, not meant to be run directly.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUN="$REPO_ROOT/tools/docker-humble/run.sh"
+if [[ "$(uname -m)" == aarch64 ]]; then
+    RUN="$REPO_ROOT/tools/docker-phone/run.sh"   # On-board phone, headless
+else
+    RUN="$REPO_ROOT/tools/docker-pc/run.sh"
+fi
 MAPS_DIR="$REPO_ROOT/ros2/hoverboard_bringup/maps"
 CONTAINER_MAPS_DIR=/ws/src/hoverboard_bringup/maps   # Same folder, seen from the container
 DEFAULT_ESP_HOST=192.168.7.1                         # USB tethering

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
-> **One machine, ROS2 in Docker.** Everything runs on the Ubuntu 24.04 development PC. ROS2 Humble is not installed on the host: it runs in the Docker container defined in `tools/docker-humble` (Task 5). The host has ROS2 Jazzy installed; do not use it for this project. See "Where each step runs" below before executing any step.
+> **One machine, ROS2 in Docker.** Everything runs on the Ubuntu 24.04 development PC. ROS2 Humble is not installed on the host: it runs in the Docker container defined in `tools/docker-pc` (Task 5). The host has ROS2 Jazzy installed; do not use it for this project. See "Where each step runs" below before executing any step.
 
 **Goal:** An ESP32-S3 firmware that bridges the hoverboard mainboard, a WT901C IMU and a 2D LIDAR to a ROS2 Humble PC using UDP, carried over WiFi (station or access point) or USB tethering, plus the ROS2 Python node on the PC.
 
@@ -160,7 +160,7 @@ ESP wheel values are raw from the firmware: `ticks_*` are the unwrapped `wheel*_
 - All code comments, logs and identifiers in English. Comments short and useful; no historical "changed from" comments.
 - Version control is handled by the user: tasks contain no git steps and executors run no git write operations. Ask the user for confirmation before flashing any device.
 - ESP-IDF v5.4.x, target `esp32s3`. `espressif/esp_tinyusb` major version 1 (the `tinyusb_net_init` / `tinyusb_net_send_sync` API used here is the 1.x API).
-- ROS2 Humble, Ubuntu 22.04, Python 3.10, all inside the `tools/docker-humble` image. No third-party Python dependencies beyond the ROS2 Humble desktop install. `link_probe` must also run with the host Python 3.12 (standard library only).
+- ROS2 Humble, Ubuntu 22.04, Python 3.10, all inside the `tools/docker-pc` image. No third-party Python dependencies beyond the ROS2 Humble desktop install. `link_probe` must also run with the host Python 3.12 (standard library only).
 - The hoverboard firmware configuration is not changed by this plan. It is already built and flashed with the settings listed under "Hoverboard firmware facts"; no STM32 work and no reflashing of the mainboard is part of this plan.
 - Wire formats must match byte-for-byte between `components/hover_core` (C++) and `hoverboard_bridge/link_protocol.py` (Python). The golden vectors in the tests are the reference.
 - WiFi credentials live only in the local `sdkconfig`, which is git-ignored. `sdkconfig.defaults` must not contain real credentials.
@@ -180,11 +180,11 @@ USB tethering (Task 8) is deferred, not dropped. Until it is implemented, no cha
 | Where | Toolchain | Used by |
 |---|---|---|
 | Host (Ubuntu 24.04) | ESP-IDF v5.4.4 in `~/esp/esp-idf`, `g++`, Docker, USB flashing of the ESP | Tasks 1–4, 7–10, ESP hardware checks |
-| Container (`tools/docker-humble`) | ROS2 Humble, `colcon`, `pytest`, `ldlidar_stl_ros2` | Tasks 6, 11, 12, 13, 14 |
+| Container (`tools/docker-pc`) | ROS2 Humble, `colcon`, `pytest`, `ldlidar_stl_ros2` | Tasks 6, 11, 12, 13, 14 |
 
 Host steps: run `. ~/esp/esp-idf/export.sh` once per terminal so `idf.py` is on PATH. On this PC the ESP serial port is usually `/dev/ttyACM0` (the user is in the `dialout` group).
 
-Container steps are marked "(container)". Open a shell with `tools/docker-humble/run.sh` (from the repo root), or pass the command directly: `tools/docker-humble/run.sh <command>`. Inside the container the repo folder `ros2/` is mounted at `/ws/src`, so the package lives at `/ws/src/hoverboard_bridge`, and the workspace root is `/ws`. The container uses host networking, so it reaches the ESP over WiFi and USB tethering exactly like the host. It has no mDNS resolver, so it always targets the ESP by IP; in station mode that is the static `HB_WIFI_STA_IP`.
+Container steps are marked "(container)". Open a shell with `tools/docker-pc/run.sh` (from the repo root), or pass the command directly: `tools/docker-pc/run.sh <command>`. Inside the container the repo folder `ros2/` is mounted at `/ws/src`, so the package lives at `/ws/src/hoverboard_bridge`, and the workspace root is `/ws`. The container uses host networking, so it reaches the ESP over WiFi and USB tethering exactly like the host. It has no mDNS resolver, so it always targets the ESP by IP; in station mode that is the static `HB_WIFI_STA_IP`.
 
 `link_probe` is the exception: it imports only `argparse`, `socket`, `time` and `link_protocol`, so the host Python runs it directly from `ros2/hoverboard_bridge`, without the container.
 
@@ -222,7 +222,7 @@ esp32s3/                 ESP-IDF project (ESP32-S3 firmware)
     test_core.cpp                     Host tests for hover_core (golden vectors)
     run_tests.sh                      Builds and runs host tests with g++
 
-tools/docker-humble/                  ROS2 Humble development container
+tools/docker-pc/                  ROS2 Humble development container
   Dockerfile                          Humble desktop image, host-matching user, ldlidar_stl_ros2 underlay
   compose.yaml                        Host network/IPC, X11, ros2/ mounted as /ws/src
   ros_env.sh                          Sources ROS2, the LIDAR underlay and the workspace overlay
@@ -1341,16 +1341,16 @@ Expected: build succeeds (hover_core compiles for the ESP32-S3 too).
 ### Task 5: ROS2 Humble development container
 
 **Files:**
-- Create: `tools/docker-humble/Dockerfile`
-- Create: `tools/docker-humble/compose.yaml`
-- Create: `tools/docker-humble/ros_env.sh`
-- Create: `tools/docker-humble/entrypoint.sh`
-- Create: `tools/docker-humble/run.sh` (executable)
-- Create: `tools/docker-humble/README.md`
+- Create: `tools/docker-pc/Dockerfile`
+- Create: `tools/docker-pc/compose.yaml`
+- Create: `tools/docker-pc/ros_env.sh`
+- Create: `tools/docker-pc/entrypoint.sh`
+- Create: `tools/docker-pc/run.sh` (executable)
+- Create: `tools/docker-pc/README.md`
 - Modify: `.gitignore` (append Python test and build artefacts)
 
 **Interfaces:**
-- Produces: `tools/docker-humble/run.sh [--build] [command...]`, which opens a shell (or runs a command) in a ROS2 Humble container with:
+- Produces: `tools/docker-pc/run.sh [--build] [command...]`, which opens a shell (or runs a command) in a ROS2 Humble container with:
   - host networking and host IPC (UDP to the ESP, DDS discovery and shared memory)
   - repo `ros2/` mounted at `/ws/src`, with `/ws/build`, `/ws/install` and `/ws/log` in named volumes so the repo stays clean
   - a user with the host UID/GID, so files created in `/ws/src` belong to the host user
@@ -1360,7 +1360,7 @@ Expected: build succeeds (hover_core compiles for the ESP32-S3 too).
 
 - [x] **Step 1: Write the container files**
 
-`tools/docker-humble/Dockerfile`:
+`tools/docker-pc/Dockerfile`:
 ```dockerfile
 # ROS2 Humble environment for the hoverboard_bridge workspace.
 FROM osrf/ros:humble-desktop
@@ -1399,7 +1399,7 @@ ENTRYPOINT ["/opt/hoverboard/entrypoint.sh"]
 CMD ["bash"]
 ```
 
-`tools/docker-humble/ros_env.sh`:
+`tools/docker-pc/ros_env.sh`:
 ```bash
 # Sources ROS2 Humble, the LIDAR driver underlay and the workspace overlay (if built).
 source /opt/ros/humble/setup.bash
@@ -1409,7 +1409,7 @@ if [ -f /ws/install/setup.bash ]; then
 fi
 ```
 
-`tools/docker-humble/entrypoint.sh`:
+`tools/docker-pc/entrypoint.sh`:
 ```bash
 #!/usr/bin/env bash
 # Runs the container command with the ROS2 environment sourced.
@@ -1417,7 +1417,7 @@ source /opt/hoverboard/ros_env.sh
 exec "$@"
 ```
 
-`tools/docker-humble/compose.yaml`:
+`tools/docker-pc/compose.yaml`:
 ```yaml
 # ROS2 Humble container for the hoverboard_bridge workspace. Start it with run.sh.
 services:
@@ -1448,7 +1448,7 @@ volumes:
   ws_log:
 ```
 
-`tools/docker-humble/run.sh`:
+`tools/docker-pc/run.sh`:
 ```bash
 #!/usr/bin/env bash
 # Opens a shell, or runs the given command, in the ROS2 Humble container.
@@ -1463,16 +1463,16 @@ fi
 exec docker compose run --rm humble "$@"
 ```
 
-`tools/docker-humble/README.md`:
+`tools/docker-pc/README.md`:
 ````markdown
 # ROS2 Humble container
 
 The ROS2 side of the project targets Humble. This container provides it on any Linux host with Docker.
 
 ```
-tools/docker-humble/run.sh --build     # first time, or after editing the Dockerfile
-tools/docker-humble/run.sh             # interactive shell
-tools/docker-humble/run.sh <command>   # one command, e.g. ros2 topic list
+tools/docker-pc/run.sh --build     # first time, or after editing the Dockerfile
+tools/docker-pc/run.sh             # interactive shell
+tools/docker-pc/run.sh <command>   # one command, e.g. ros2 topic list
 ```
 
 - `ros2/` from this repo is mounted at `/ws/src`; build with `colcon build --symlink-install` from `/ws`.
@@ -1491,33 +1491,33 @@ Append to `.gitignore`:
 *.egg-info/
 ```
 
-Run: `chmod +x tools/docker-humble/run.sh`
+Run: `chmod +x tools/docker-pc/run.sh`
 
 - [x] **Step 2: Build the image**
 
-Run (host, from the repo root): `tools/docker-humble/run.sh --build ros2 pkg prefix ldlidar_stl_ros2`
+Run (host, from the repo root): `tools/docker-pc/run.sh --build ros2 pkg prefix ldlidar_stl_ros2`
 Expected: the image builds and the command prints `/opt/ldlidar_ws/install/ldlidar_stl_ros2`. If `ldlidar_stl_ros2` fails to compile on Humble, stop and report the error; do not patch the driver.
 
 - [x] **Step 3: Check the environment**
 
-Run: `tools/docker-humble/run.sh bash -c 'echo $ROS_DISTRO; python3 --version; python3 -m pytest --version; id -u'`
+Run: `tools/docker-pc/run.sh bash -c 'echo $ROS_DISTRO; python3 --version; python3 -m pytest --version; id -u'`
 Expected: `humble`, `Python 3.10.x`, a pytest version, and the same number as `id -u` on the host.
 
-Run: `tools/docker-humble/run.sh touch /ws/src/.owner_check && ls -n ros2/.owner_check && rm ros2/.owner_check`
+Run: `tools/docker-pc/run.sh touch /ws/src/.owner_check && ls -n ros2/.owner_check && rm ros2/.owner_check`
 Expected: the file is owned by the host UID and GID.
 
-Run: `tools/docker-humble/run.sh ip -br addr`
+Run: `tools/docker-pc/run.sh ip -br addr`
 Expected: the same interfaces as `ip -br addr` on the host.
 
 - [x] **Step 4: Check DDS between two containers**
 
-Run in one terminal: `tools/docker-humble/run.sh ros2 run demo_nodes_cpp talker`
-Run in a second terminal: `tools/docker-humble/run.sh ros2 topic echo --once /chatter`
+Run in one terminal: `tools/docker-pc/run.sh ros2 run demo_nodes_cpp talker`
+Run in a second terminal: `tools/docker-pc/run.sh ros2 topic echo --once /chatter`
 Expected: the second terminal prints one `Hello World: N` message and exits. Stop the talker with Ctrl+C.
 
 - [x] **Step 5: Check the GUI (optional, needs a desktop session)**
 
-Run: `xhost +local:` then `tools/docker-humble/run.sh rviz2`
+Run: `xhost +local:` then `tools/docker-pc/run.sh rviz2`
 Expected: the RViz window opens. Close it.
 
 ---
@@ -2085,7 +2085,7 @@ Expected: with WiFi mode = Station, the four static IP options appear; with Acce
 AP mode (default): `idf.py -p <PORT> flash monitor`. Connect the PC to SSID `hoverboard-robot`, then run `ping 192.168.4.1`.
 Expected: the monitor shows `WiFi started`, ping replies arrive.
 
-STA mode: in `idf.py menuconfig` select Station, set SSID and password, and set the static IP, netmask and gateway for the router network (check the subnet with `ip -br addr` on the host). Flash again, then run `ping <HB_WIFI_STA_IP>` from the host and `tools/docker-humble/run.sh ping -c 3 <HB_WIFI_STA_IP>` from the container.
+STA mode: in `idf.py menuconfig` select Station, set SSID and password, and set the static IP, netmask and gateway for the router network (check the subnet with `ip -br addr` on the host). Flash again, then run `ping <HB_WIFI_STA_IP>` from the host and `tools/docker-pc/run.sh ping -c 3 <HB_WIFI_STA_IP>` from the container.
 Expected: the monitor shows `Station IP <HB_WIFI_STA_IP>`, ping replies arrive from both. `ping hoverboard.local` from the host also replies.
 
 Repeat once with `Station: use a static IP` off.
@@ -3524,7 +3524,7 @@ Expected: `Finished <<< hoverboard_bridge`.
 Run (container): `ros2 launch hoverboard_bridge bridge.launch.py esp_host:=127.0.0.1`
 Expected: logs `LIDAR stream at /tmp/ttyLIDAR` and `Bridging to ESP at 127.0.0.1`, with no exceptions.
 
-In a second container shell (`tools/docker-humble/run.sh`): `ros2 topic pub -r 10 /cmd_vel geometry_msgs/Twist "{linear: {x: 0.2}}"` for a few seconds, then `ros2 node info /hoverboard_bridge`.
+In a second container shell (`tools/docker-pc/run.sh`): `ros2 topic pub -r 10 /cmd_vel geometry_msgs/Twist "{linear: {x: 0.2}}"` for a few seconds, then `ros2 node info /hoverboard_bridge`.
 Expected: the node lists the subscriber and publishers from the Interfaces block; no errors in the first terminal. Stop with Ctrl+C: clean exit, and `/tmp/ttyLIDAR` is removed.
 
 Run (container, from `/ws/src/hoverboard_bridge`): `python3 -m pytest test -q`
@@ -3606,7 +3606,7 @@ ros2 launch hoverboard_bridge bridge.launch.py esp_host:=<ESP address>
 Topics: `/cmd_vel` (in), `/odom`, `/tf`, `/joint_states`, `/imu/data`, `/hoverboard/battery`, `/hoverboard/temperature` (out).
 LIDAR raw stream for serial drivers: `/tmp/ttyLIDAR`.
 Calibrated parameters live in `ros2/hoverboard_bridge/config/bridge.yaml`.
-ROS2 runs in the Humble container: `tools/docker-humble/run.sh` (see `tools/docker-humble/README.md`).
+ROS2 runs in the Humble container: `tools/docker-pc/run.sh` (see `tools/docker-pc/README.md`).
 ````
 
 ---

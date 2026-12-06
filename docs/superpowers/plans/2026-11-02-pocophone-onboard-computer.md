@@ -4,7 +4,7 @@
 
 **Goal:** Find out, with five pass/fail gates, whether a Pocophone F1 (6 GB RAM) running postmarketOS can be the on-board ROS2 computer linked to the ESP by USB tethering, and decide how to proceed.
 
-**Architecture:** The phone runs a headless postmarketOS. ROS2 runs in the Ubuntu 22.04 container of `tools/docker-humble`, as on the development PC, because postmarketOS is based on Alpine (musl) and has no ROS2 Humble packages. Two scripts from `poco-f1-usb-host` switch the USB port to host mode and can make the phone power it.
+**Architecture:** The phone runs a headless postmarketOS. ROS2 runs in the Ubuntu 22.04 container of `tools/docker-phone`, the arm64 twin of the development PC's `tools/docker-pc`, because postmarketOS is based on Alpine (musl) and has no ROS2 Humble packages. Two scripts from `poco-f1-usb-host` switch the USB port to host mode and can make the phone power it.
 
 **Tech Stack:** postmarketOS edge (renamed Nura on 2026-09-27; tools and packages still use the old name), `pmbootstrap`, `poco-f1-usb-host`, Docker, ROS2 Humble (`ros:humble` arm64), `link_probe`.
 
@@ -84,7 +84,7 @@ Task 3 Steps 1-5 of `2026-10-25-hoverboard-bringup-and-navigation.md` add the `d
 |---|---|
 | (PC) | Development PC, from the repo root unless stated |
 | (phone) | Phone, over SSH as user `robot`; `<PHONE>` is its WiFi address |
-| (phone container) | `tools/docker-humble/run.sh` on the phone, from `~/hoverboard-robot` |
+| (phone container) | `tools/docker-phone/run.sh` on the phone, from `~/hoverboard-robot` |
 
 Services are managed according to the init system chosen by `pmbootstrap`. Check with `test -d /run/systemd/system && echo systemd || echo openrc`, then enable `<service>` with:
 - systemd: `sudo systemctl enable --now <service>`
@@ -95,9 +95,10 @@ Results are recorded in "Gate results" at the end of this file.
 ## File Structure
 
 ```
-tools/docker-humble/Dockerfile      modify: selectable base image
-tools/docker-humble/compose.yaml    modify: pass the base image to the build
-tools/docker-humble/README.md       modify: document it
+tools/docker-pc/                    renamed from tools/docker-humble, unchanged
+tools/docker-phone/                 create: the same container built from ros:humble, headless
+tools/phone/README.md               create: phone setup guide
+scripts/common.sh                   modify: use docker-phone on an arm64 host
 tools/phone/log_health.sh           create: battery, temperature and CPU log for Gate 5
 tools/phone/poco-vbus-gate.conf     create: keeps the VBUS driver from loading on its own
 tools/phone/poco-vbus-gate.service  create: loads it only on a boot not started by a charger
@@ -308,7 +309,7 @@ Without the VBUS change the module has no device to drive, so these checks are h
 Run: `ping -c 100 -i 0.2 192.168.7.1 | tail -2`
 Expected: 0% loss. Note the max RTT (2.3 ms on the development PC). Also note `capacity` in the battery folder of `/sys/class/power_supply`, and again after 10 minutes: a rising value shows the phone charges in this setup. `status` is not reliable on this phone.
 
-- [ ] **Step 6: Setup P, phone power (ask the user first)**
+- [x] **Step 6: Setup P, phone power (ask the user first)** (2026-12-06: the first boot after `apply` hung at the postmarketOS logo and the phone rebooted by itself, no crash log in `/sys/fs/pstore`; 2 test reboots with nothing on the port were fine, `usb_vbus` `enabled`. The ESP still ran the WiFi AP build without `HB_USB_NET`: rebuilt from the current `sdkconfig` (WiFi off, `HB_USB_NET=y`) and flashed. Voltage not measured: the multimeter could not reach the pins of the OTG adapter; no power meter, ESP current not measured. Phone: `303a:4000`, `cdc_ncm` interface `enu1`, `192.168.7.2` without `nmcli`, 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms)
 
 Disconnect the Y-cable and the power bank from the phone. Nothing stays connected to the port.
 Run (phone): `sudo poco-vbus apply --reboot`
@@ -318,13 +319,13 @@ Plug the OTG adapter into the phone and measure on its USB port: 4.75 V to 5.25 
 Connect the ESP through the USB power meter, then repeat the commands of Steps 4 and 5.
 Expected: an Espressif device (vendor `303a`), a new interface with MAC `02:48:42:00:07:02` (`<ESP_IF>`) and the address `192.168.7.2`, and 0% loss as described in Steps 4 and 5. Note the ESP current. In this setup the phone runs only on its battery.
 
-- [ ] **Step 7: Choose the setup for the next gates** (decided: P; only check the status below)
+- [x] **Step 7: Choose the setup for the next gates** (decided: P; 2026-12-06: `poco-usb` `host` live and in the DTB, `poco-vbus` node present, `usb_vbus` `enabled`)
 
 Use E if it worked, otherwise P. If E is chosen, disconnect the OTG adapter and run `sudo poco-vbus revert --reboot` **before** connecting the Y-cable or anything external.
 Run: `sudo poco-usb status; sudo poco-vbus status`
 Expected: the state of the chosen setup in "Power setups".
 
-- [ ] **Step 8: Run the gate**
+- [x] **Step 8: Run the gate** (2026-12-06: 3 replugs, the user judged them enough; each enumerated in 2-3 s, no kernel errors, ping 5/5 after the last. Reboot with the ESP connected: `enu1` up 1 s after `poco-vbus-gate` with no replug, but WiFi failed with `ath10k_snoc ... could not init core (-110)`; a short press of the power key, then power on, fixed it. Ping 5/5 after the reboot, `poco-usb` still `host`)
 
 Unplug and replug the ESP cable 5 times, each time running `ping -c 5 192.168.7.1`. Then reboot the phone with the ESP connected and repeat.
 Expected: all pings answered once the interface is back, and `poco-usb status` still `host` after the reboot. Record Gate 2 with the result of each setup.
@@ -337,15 +338,15 @@ Expected: all pings answered once the interface is back, and `poco-usb status` s
 
 Reference on the development PC: 0 datagrams lost out of 3000.
 
-- [ ] **Step 1: Copy the tools (PC)**
+- [x] **Step 1: Copy the tools (PC)** (2026-12-06: `link_probe` imports with the phone Python 3.14, no ROS needed)
 
 Run: `rsync -a --exclude build --exclude install --exclude log --exclude __pycache__ ros2 tools robot@<PHONE>:hoverboard-robot/`
 
-- [ ] **Step 2: Connect the robot**
+- [x] **Step 2: Connect the robot** (2026-12-06: phone battery 69%, robot battery 40.3 V)
 
 Phone on the bench next to the robot, wheels lifted. Step-down output disconnected from the ESP 5V pin; LIDAR, IMU and level shifter on the step-down rail. ESP on the setup chosen in Task 3. Turn the hoverboard on.
 
-- [ ] **Step 3: Measure (phone, from `~/hoverboard-robot/ros2/hoverboard_bridge`)**
+- [x] **Step 3: Measure (phone, from `~/hoverboard-robot/ros2/hoverboard_bridge`)** (2026-12-06: 56846 received, 0 lost; 0 `CMD_TIMEOUT`; all 1480 status lines with `HOVER_OK` and `IMU_OK`, `hover_bad` 0; LIDAR 5.1 MB. Keep the SSH session open for the whole run: on logout systemd kills the user's processes, `nohup` included, and a redirected `python3` without `-u` loses its buffered output)
 
 ```bash
 python3 -m hoverboard_bridge.link_probe --host 192.168.7.1 --duration 300 > ~/g3.log
@@ -355,7 +356,7 @@ grep -m3 -E 'HOVER_OK|IMU_OK' ~/g3.log
 ```
 Expected: `0` `CMD_TIMEOUT`; a `datagrams:` line with `lost` under 0.1%; status lines with `HOVER_OK` and `IMU_OK`. If there is no telemetry at all while ping works, check the firewall with `sudo nft list ruleset` and report.
 
-- [ ] **Step 4: Link cut (wheels lifted, hand near the power button)**
+- [ ] **Step 4: Link cut (wheels lifted, hand near the power button)** (postponed by the user on 2026-12-06)
 
 Run (phone, shell 1): `python3 -m hoverboard_bridge.link_probe --host 192.168.7.1 --left 100 --right 100 --duration 30`
 While the wheels turn, run (phone, shell 2): `sudo ip link set <ESP_IF> down`
@@ -369,11 +370,11 @@ Run: `sudo ip link set <ESP_IF> up`, then `ping -c 5 192.168.7.1`. Expected: rep
 **Pass:** the project image builds on the phone, and `bridge_node` plus the LIDAR driver publish `/odom` and `/scan` at their usual rates.
 
 **Files:**
-- Modify: `tools/docker-humble/Dockerfile`
-- Modify: `tools/docker-humble/compose.yaml`
-- Modify: `tools/docker-humble/README.md`
+- Rename: `tools/docker-humble` to `tools/docker-pc`
+- Create: `tools/docker-phone/` (Dockerfile, compose.yaml, run.sh, entrypoint.sh, ros_env.sh, README.md)
+- Modify: `scripts/common.sh`, `README.md`, `ros2/README.md`
 
-- [ ] **Step 1: Make the base image selectable**
+- [x] **Step 1: Make the base image selectable** (2026-12-06; then replaced by the user's choice of two separate setups: `tools/docker-humble` renamed `tools/docker-pc` and left as it was, `tools/docker-phone` built `FROM ros:humble` with image `hoverboard-robot/humble-phone` and no X11. The text below is the original step)
 
 In `tools/docker-humble/Dockerfile`, replace the `FROM` line with:
 ```dockerfile
@@ -391,7 +392,7 @@ On arm64 (on-board phone) build from `ros:humble`, which has no GUI tools:
 `ROS_BASE_IMAGE=ros:humble tools/docker-humble/run.sh --build`.
 ```
 
-- [ ] **Step 2: Check the new base image (PC)**
+- [x] **Step 2: Check the new base image (PC)** (2026-12-06: `ros:humble` build 67 s, the five packages, no `rviz2`; development image restored, same image ID)
 
 Run: `ROS_BASE_IMAGE=ros:humble tools/docker-humble/run.sh --build ros2 pkg list | grep -E '^(rclpy|tf2_ros|nav_msgs|sensor_msgs|ldlidar_stl_ros2)$'`
 Expected: the five package names.
@@ -400,7 +401,7 @@ Restore the development image, because both builds use the same tag:
 Run: `tools/docker-humble/run.sh --build ros2 pkg list | grep -c rviz2`
 Expected: a count of at least 1.
 
-- [ ] **Step 3: Start Docker (phone)**
+- [x] **Step 3: Start Docker (phone)** (2026-12-06: Docker 29.10.1, overlayfs, cgroup v2, Compose v5.8.1; no kernel or firewall error; `ros:humble` pull 148 s, 281 MB, 1.1 GB on disk; `ros2` usage text printed)
 
 Enable the `docker` service as in "Where each step runs". Then:
 ```bash
@@ -410,19 +411,19 @@ Log out and in again.
 Run: `docker compose version; docker run --rm --network host ros:humble ros2 --help | head -3`
 Expected: a Compose version and the `ros2` usage text. Note how long the pull takes. If the daemon does not start, read its log (`sudo journalctl -u docker -n 50` or `/var/log/docker.log`) and `sudo nft list ruleset`. Firewall errors may be solved by `postmarketos-config-nftables-docker`, but that package needs `apk add`, which can touch the kernel: report before installing. Record any kernel error: the fix decides between another kernel and running ROS2 outside Docker.
 
-- [ ] **Step 4: Build the image and the workspace**
+- [x] **Step 4: Build the image and the workspace** (2026-12-06: 691 s in all, image `hoverboard-robot/humble-phone` 3.37 GB; `ldlidar_stl_ros2` 15 s; workspace 6 s, both packages finished)
 
 Run (PC): repeat the `rsync` of Task 4 Step 1.
-Run (phone, from `~/hoverboard-robot`): `time ROS_BASE_IMAGE=ros:humble tools/docker-humble/run.sh --build bash -c 'cd /ws && colcon build --symlink-install'`
+Run (phone, from `~/hoverboard-robot`): `time tools/docker-phone/run.sh --build bash -c 'cd /ws && colcon build --symlink-install'`
 Expected: `Finished <<< hoverboard_bridge`. Note the time.
 
-- [ ] **Step 5: Run the bridge (phone container, terminal 1)**
+- [x] **Step 5: Run the bridge (phone container, terminal 1)** (2026-12-06: Steps 5-7 run by one script in one container, with the bridge and the LIDAR driver in the background; `Bridging to ESP at 192.168.7.1`, `Hoverboard feedback OK`, `IMU data OK`, no exception)
 
 Connect the robot as in Task 4 Step 2.
-Run: `tools/docker-humble/run.sh`, then in it `ros2 launch hoverboard_bridge bridge.launch.py esp_host:=192.168.7.1`
+Run: `tools/docker-phone/run.sh`, then in it `ros2 launch hoverboard_bridge bridge.launch.py esp_host:=192.168.7.1`
 Expected: `Bridging to ESP at 192.168.7.1`, no exception.
 
-- [ ] **Step 6: Run the LIDAR driver in the same container (terminal 2)**
+- [x] **Step 6: Run the LIDAR driver in the same container (terminal 2)** (2026-12-06: `LDLiDAR_LD19`, `ldlidar node start is success`)
 
 Run (phone): `docker ps` to get the container name, then `docker exec -it <container> bash` and `source /opt/hoverboard/ros_env.sh`. Use the `product_name` found in Task 1 Step 5 of the bring-up plan, `LDLiDAR_LD19` if that step is not done:
 ```bash
@@ -432,7 +433,7 @@ ros2 run ldlidar_stl_ros2 ldlidar_stl_ros2_node --ros-args \
 ```
 Expected: `ldlidar node start is success`.
 
-- [ ] **Step 7: Run the gate (terminal 3, same way as terminal 2)**
+- [x] **Step 7: Run the gate (terminal 3, same way as terminal 2)** (2026-12-06: `/scan` 7.0 Hz, intervals 0.097-0.203 s; `/odom` 50.0 Hz; `/imu/data` 50.2 Hz; load average 0.85 on 8 cores)
 
 Run: `timeout 20 ros2 topic hz /scan; timeout 20 ros2 topic hz /odom; timeout 20 ros2 topic hz /imu/data`
 Expected: `/scan` about 7 Hz, `/odom` steady, `/imu/data` steady, with rates close to those on the development PC. Note them. Record Gate 4.
@@ -550,9 +551,9 @@ Fill in while running the plan.
 | Gate | Date | Result | Measurements |
 |---|---|---|---|
 | 1. postmarketOS and WiFi | 2026-12-06 | Pass (shortened run: 758 pings, 12.6 min, by user decision) | edge, `7.1.0-rc1-sdm845`, Tianma, systemd; 3 of 3 boots at the first attempt; 2 of 2 reboots recovered; ping loss 0 (the one unanswered ping was cut by the stop), no gap, no reboot, no WiFi disconnect; RTT median 142 ms, p90 205 ms, max 305 ms on 2.4 GHz ch 13, -65 to -76 dBm, power save off (PC to router: 7 ms). WiFi needs `band bg`: roaming to 5 GHz hung the WiFi firmware |
-| 2. USB host and ESP network | | | setup E result, setup P result, max RTT, ESP current, replugs, charging in setup E |
-| 3. Link quality | | | setup used, lost / received, `CMD_TIMEOUT`, stop time |
-| 4. ROS2 container | | | build time, `/scan`, `/odom`, `/imu/data` rates |
+| 2. USB host and ESP network | 2026-12-06 | Pass in setup P (setup E not tested) | ESP `303a:4000` via `cdc_ncm`, `192.168.7.2` by DHCP; 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms (PC: 2.3 / 3.9 ms); 3 of 3 replugs and 1 reboot with the ESP connected recovered; port voltage and ESP current not measured (no tool reached the pins, no power meter); battery 46% to 35% in about 1 h of bench work. Open: since host mode, WiFi failed to start on 2 boots (`ath10k ... -110`) and 1 boot hung at the logo and rebooted by itself; with the phone reachable only over WiFi, unattended boots are not yet reliable |
+| 3. Link quality | 2026-12-06 | Pass for the measurement; link cut (Step 4) still to do | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; stop time not measured yet |
+| 4. ROS2 container | 2026-12-06 | Pass | `tools/docker-phone` (`ros:humble`, arm64): image and workspace build 691 s, image 3.37 GB; `/scan` 7.0 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz, the same as on the development PC (7.0 / 50 / 50.2); load average 0.85 on 8 cores with the bridge and the LIDAR driver |
 | 5. Load, temperature, power | | | per setup: `/scan` rate, lost, peak temperature, `cpu4` end/max, charging, power meter current, autonomy |
 
 ## Out of scope

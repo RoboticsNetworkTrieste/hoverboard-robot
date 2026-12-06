@@ -4,7 +4,7 @@
 
 **Goal:** Finish the bring-up of the hoverboard robot (calibration, LIDAR in ROS2, open firmware issues, link quality) and add a ROS2 navigation stack on top: robot description, fused odometry, SLAM with `slam_toolbox` and autonomous navigation with Nav2.
 
-**Architecture:** The ESP32-S3 bridges the hoverboard mainboard, a WT901C IMU and an STL-50B2 LIDAR to a PC over UDP (WiFi or USB tethering). On the PC, `hoverboard_bridge` turns the datagrams into ROS2 topics and exposes the LIDAR byte stream as a pseudo terminal for `ldlidar_stl_ros2`. A new `hoverboard_bringup` package adds the URDF, an EKF (`robot_localization`) fusing wheel odometry with the IMU gyro, `slam_toolbox` for mapping and Nav2 for navigation. Everything ROS2 runs in the `tools/docker-humble` container.
+**Architecture:** The ESP32-S3 bridges the hoverboard mainboard, a WT901C IMU and an STL-50B2 LIDAR to a PC over UDP (WiFi or USB tethering). On the PC, `hoverboard_bridge` turns the datagrams into ROS2 topics and exposes the LIDAR byte stream as a pseudo terminal for `ldlidar_stl_ros2`. A new `hoverboard_bringup` package adds the URDF, an EKF (`robot_localization`) fusing wheel odometry with the IMU gyro, `slam_toolbox` for mapping and Nav2 for navigation. Everything ROS2 runs in the `tools/docker-pc` container.
 
 **Tech Stack:** ESP-IDF v5.4.x (C++17), ROS2 Humble (Python 3.10, `rclpy`), `ldlidar_stl_ros2`, `robot_state_publisher`, `robot_localization`, `slam_toolbox`, Nav2 (`nav2_bringup`, Regulated Pure Pursuit controller), Docker.
 
@@ -81,7 +81,7 @@ base_link -> left_wheel_link, right_wheel_link             robot_state_publisher
 - Version control is handled by the user: tasks contain no git steps and executors run no git write operations.
 - Ask the user for confirmation before flashing any device. During hardware checks, do not edit code on your own initiative: run the check, report what was seen, propose the next step and wait.
 - Package metadata (author, maintainer): "Lorenzo D'Auria" <lorenzodauria97@gmail.com>.
-- ESP-IDF v5.4.x, target `esp32s3`. ROS2 Humble, Ubuntu 22.04, Python 3.10, inside the `tools/docker-humble` image. `link_probe` must keep running with the host Python 3.12 (standard library only).
+- ESP-IDF v5.4.x, target `esp32s3`. ROS2 Humble, Ubuntu 22.04, Python 3.10, inside the `tools/docker-pc` image. `link_probe` must keep running with the host Python 3.12 (standard library only).
 - The hoverboard mainboard firmware is not changed by this plan.
 - Wire formats must match byte-for-byte between `components/hover_core` (C++) and `hoverboard_bridge/link_protocol.py`.
 - WiFi credentials live only in the local, git-ignored `esp32s3/sdkconfig`.
@@ -92,9 +92,9 @@ base_link -> left_wheel_link, right_wheel_link             robot_state_publisher
 | Where | Toolchain | Used for |
 |---|---|---|
 | Host (Ubuntu 24.04) | ESP-IDF v5.4.4 in `~/esp/esp-idf` (`. ~/esp/esp-idf/export.sh` once per terminal), `g++`, Docker | ESP build, host tests, flashing, `link_probe` |
-| Container (`tools/docker-humble`) | ROS2 Humble, `colcon`, `pytest` | everything ROS2, marked "(container)" |
+| Container (`tools/docker-pc`) | ROS2 Humble, `colcon`, `pytest` | everything ROS2, marked "(container)" |
 
-Container shells: `tools/docker-humble/run.sh` from the repo root. Every `run.sh` call starts a new container with its own `/tmp`, so the LIDAR driver must run in the same container as the bridge node (same launch, or `docker exec -it <container> bash`). Containers use host networking and see each other's topics. The repo folder `ros2/` is mounted at `/ws/src`; build from `/ws` with `colcon build --symlink-install`. GUI tools need `xhost +local:` on the host once per login session.
+Container shells: `tools/docker-pc/run.sh` from the repo root. Every `run.sh` call starts a new container with its own `/tmp`, so the LIDAR driver must run in the same container as the bridge node (same launch, or `docker exec -it <container> bash`). Containers use host networking and see each other's topics. The repo folder `ros2/` is mounted at `/ws/src`; build from `/ws` with `colcon build --symlink-install`. GUI tools need `xhost +local:` on the host once per login session.
 
 ## File Structure
 
@@ -130,7 +130,7 @@ ros2/
     launch/slam.launch.py      slam_toolbox (mapping)
     launch/nav.launch.py       Nav2, with slam_toolbox or with AMCL on a saved map
     maps/                      saved maps, git-ignored
-tools/docker-humble/Dockerfile                                modify: navigation packages
+tools/docker-pc/Dockerfile                                modify: navigation packages
 .gitignore                                                    modify: ros2/hoverboard_bringup/maps/
 ```
 
@@ -595,12 +595,12 @@ Result (2026-11-02): 21 passed in the container (18 existing + 3 new, not 23), 1
 ### Task 6: Navigation packages in the container
 
 **Files:**
-- Modify: `tools/docker-humble/Dockerfile`
-- Modify: `tools/docker-humble/README.md`
+- Modify: `tools/docker-pc/Dockerfile`
+- Modify: `tools/docker-pc/README.md`
 
 - [x] **Step 1: Add the packages**
 
-In `tools/docker-humble/Dockerfile`, replace the first `apt-get install` block with:
+In `tools/docker-pc/Dockerfile`, replace the first `apt-get install` block with:
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git python3-pytest python3-colcon-common-extensions iproute2 iputils-ping \
@@ -611,12 +611,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 - [x] **Step 2: Rebuild and check**
 
-Run (host): `tools/docker-humble/run.sh --build ros2 pkg list | grep -E "^(nav2_bringup|slam_toolbox|robot_localization|teleop_twist_keyboard)$"`
+Run (host): `tools/docker-pc/run.sh --build ros2 pkg list | grep -E "^(nav2_bringup|slam_toolbox|robot_localization|teleop_twist_keyboard)$"`
 Expected: the four package names.
 
 - [x] **Step 3: Document**
 
-In `tools/docker-humble/README.md`, replace the line ``- `ldlidar_stl_ros2` is prebuilt in the image.`` with:
+In `tools/docker-pc/README.md`, replace the line ``- `ldlidar_stl_ros2` is prebuilt in the image.`` with:
 ```markdown
 - `ldlidar_stl_ros2` is prebuilt in the image; Nav2, `slam_toolbox`, `robot_localization` and
   `teleop_twist_keyboard` are installed from the ROS2 apt repository.
@@ -1682,7 +1682,7 @@ Replace `ros2/README.md` with:
 ````markdown
 # ROS2
 
-ROS2 Humble packages for the hoverboard robot. They run in the container from `tools/docker-humble`
+ROS2 Humble packages for the hoverboard robot. They run in the container from `tools/docker-pc`
 (see its README); build from `/ws` with `colcon build --symlink-install`.
 
 | Package | Content |

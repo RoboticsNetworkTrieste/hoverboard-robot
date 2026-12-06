@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manual driving session: bridge, LIDAR driver and RViz in the background, keyboard teleop in this terminal.
 # Usage: teleop_debug.sh [esp_host]   (default 192.168.7.1: USB; WiFi station 192.168.1.50, WiFi AP 192.168.4.1)
-# Logs: tools/docker-humble/run.sh tail -f /ws/log/teleop_debug/bridge.log
+# Logs: tools/docker-pc/run.sh tail -f /ws/log/teleop_debug/bridge.log
 set -euo pipefail
 
 ESP_HOST="${1:-192.168.7.1}"
@@ -66,7 +66,7 @@ start laser_tf ros2 run tf2_ros static_transform_publisher \
     --z 0.20 --frame-id base_link --child-frame-id laser_link
 start rviz rviz2 -d /ws/src/hoverboard_bridge/config/teleop_debug.rviz
 
-echo "Logs: tools/docker-humble/run.sh tail -f $LOG_DIR/bridge.log"
+echo "Logs: tools/docker-pc/run.sh tail -f $LOG_DIR/bridge.log"
 echo "The robot stops by itself about 0.5 s after the last key press. Ctrl-C closes everything."
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.2 -p turn:=0.6
 ' teleop_debug "$ESP_HOST"

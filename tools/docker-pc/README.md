@@ -5,9 +5,9 @@ To run the robot, use the scripts in [`scripts/`](../../scripts/), which start t
 [`ros2/README.md`](../../ros2/README.md). Open a container directly for debugging or calibration.
 
 ```
-tools/docker-humble/run.sh --build     # first time, or after editing the Dockerfile
-tools/docker-humble/run.sh             # interactive shell
-tools/docker-humble/run.sh <command>   # one command, e.g. ros2 topic list
+tools/docker-pc/run.sh --build     # first time, or after editing the Dockerfile
+tools/docker-pc/run.sh             # interactive shell
+tools/docker-pc/run.sh <command>   # one command, e.g. ros2 topic list
 ```
 
 - `ros2/` from this repo is mounted at `/ws/src`; build with `colcon build --symlink-install` from `/ws`.
@@ -25,7 +25,7 @@ tools/docker-humble/run.sh <command>   # one command, e.g. ros2 topic list
 Quick check of the bridge and the LIDAR, without EKF, SLAM or Nav2.
 
 ```
-tools/docker-humble/teleop_debug.sh [esp_host]   # default 192.168.7.1 (USB)
+tools/docker-pc/teleop_debug.sh [esp_host]   # default 192.168.7.1 (USB)
 ```
 
 Builds the workspace, then starts the bridge, the LIDAR driver and RViz in the background and keyboard teleop in the
