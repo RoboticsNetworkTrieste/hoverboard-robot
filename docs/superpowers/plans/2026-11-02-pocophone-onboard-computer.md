@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Find out, with five pass/fail gates, whether a Pocophone F1 (6 GB RAM) running postmarketOS can be the on-board ROS2 computer linked to the ESP by USB tethering, and decide how to proceed.
+**Goal:** Find out, with five pass/fail gates, whether a Pocophone F1 (6 GB RAM) running postmarketOS can be the on-board ROS2 computer linked to the ESP by USB tethering, and decide how to proceed. Before the last gate, the phone starts the navigation stack by itself at boot and the development PC monitors it with `hoverboard_rviz`.
 
-**Architecture:** The phone runs a headless postmarketOS. ROS2 runs in the Ubuntu 22.04 container of `tools/docker-phone`, the arm64 twin of the development PC's `tools/docker-pc`, because postmarketOS is based on Alpine (musl) and has no ROS2 Humble packages. Two scripts from `poco-f1-usb-host` switch the USB port to host mode and can make the phone power it.
+**Architecture:** The phone runs a headless postmarketOS. ROS2 runs in the Ubuntu 22.04 container of `tools/docker-phone`, the arm64 twin of the development PC's `tools/docker-pc`, because postmarketOS is based on Alpine (musl) and has no ROS2 Humble packages. Two scripts from `poco-f1-usb-host` switch the USB port to host mode and can make the phone power it. A systemd service on the phone runs the existing `scripts/start_navigation.sh` at boot; RViz runs on the PC, in `tools/docker-pc`, and reaches the phone over the home WiFi with the default DDS discovery. Design: `docs/superpowers/specs/2026-12-06-phone-autostart-remote-rviz-design.md`.
 
-**Tech Stack:** postmarketOS edge (renamed Nura on 2026-09-27; tools and packages still use the old name), `pmbootstrap`, `poco-f1-usb-host`, Docker, ROS2 Humble (`ros:humble` arm64), `link_probe`.
+**Tech Stack:** postmarketOS edge (renamed Nura on 2026-09-27; tools and packages still use the old name), `pmbootstrap`, `poco-f1-usb-host`, Docker, ROS2 Humble (`ros:humble` arm64), `link_probe`, systemd.
 
 This plan runs in parallel with `2026-10-25-hoverboard-bringup-and-navigation.md`, whose floor tests continue on the development PC. If a gate fails with no workaround, another on-board computer takes the phone's place and works like the development PC, so that plan does not depend on this one.
 
@@ -53,7 +53,7 @@ The device wiki page (`https://wiki.nura.eco/wiki/Xiaomi_Poco_F1_(xiaomi-berylli
 - **Never connect a power bank, charger, Y-cable power input or PC to the phone port while the VBUS change is active** (`poco-vbus status` shows the node as present). Run `sudo poco-vbus revert --reboot` first.
 - **Charging with the VBUS change active: power the phone off first** (`sudo poweroff`, or a short press of the power button once `50-poco-powerkey.conf` is installed: postmarketOS ignores the key by default), then connect the charger. The charger powers the phone on: the bootloader has no charging screen of its own and boots postmarketOS with `androidboot.mode=charger` (enabled by `fastboot oem enable-charger-screen`). `poco-vbus-gate` then keeps the VBUS driver unloaded, so the port stays off and the phone charges. Both are set up in Task 3 Steps 5b and 5c, before the VBUS change.
 - Before connecting the phone to the PC for fastboot with the VBUS change active, power the phone off completely, then enter fastboot.
-- Do not connect the step-down rail to the phone or to the OTG cable. Task 6 measures the current this would need; the follow-up plan decides.
+- Do not connect the step-down rail to the phone or to the OTG cable. Task 10 measures the current this would need; the follow-up plan decides.
 
 ### Power setups
 
@@ -103,6 +103,16 @@ tools/phone/log_health.sh           create: battery, temperature and CPU log for
 tools/phone/poco-vbus-gate.conf     create: keeps the VBUS driver from loading on its own
 tools/phone/poco-vbus-gate.service  create: loads it only on a boot not started by a charger
 tools/phone/50-poco-powerkey.conf   create: a short press of the power key powers off cleanly
+tools/phone/hoverboard-stack.service create: starts the robot stack at boot (Task 6)
+tools/phone/hoverboard-stack.env    create: mode, map and ESP address read by the service (Task 6)
+tools/phone/hoverboard_stack.sh     create: waits for WiFi, then runs the start script of the mode (Task 6)
+tools/docker-pc/run.sh              modify: optional container name, no pseudo-terminal without one (Task 6)
+tools/docker-phone/run.sh           modify: the same (Task 6)
+tools/docker-pc/hoverboard_rviz     create: RViz with the Nav2 view, installed in the PC image (Task 7)
+tools/docker-pc/Dockerfile          modify: installs hoverboard_rviz (Task 7)
+scripts/hoverboard_rviz.sh          create: opens RViz in the PC container from the host (Task 7)
+tools/phone/README.md, tools/docker-pc/README.md, tools/docker-phone/README.md, ros2/README.md
+                                    modify: autostart and remote RViz (Task 8)
 ```
 
 ---
@@ -440,11 +450,390 @@ Expected: `/scan` about 7 Hz, `/odom` steady, `/imu/data` steady, with rates clo
 
 ---
 
-### Task 6: Gate 5, sustained load, temperature and power
+### Task 6: Start the stack at boot on the phone
 
-**Pass:** 30 minutes with four CPU stress workers running, with: `/scan` within 0.5 Hz of its rate in Gate 4; less than 0.1% of datagrams lost and no `CMD_TIMEOUT`; no reboot; no thermal shutdown; `cpu4` frequency at the end at least 70% of its maximum; estimated autonomy of at least 1 hour.
+No gate. Design: `docs/superpowers/specs/2026-12-06-phone-autostart-remote-rviz-design.md`, section 1.
 
-The 1-hour threshold is a starting value: the user can change it. The stress load only stands in for SLAM and Nav2, which do not exist yet. The real load is checked once Task 11 of the bring-up plan is done.
+**Files:**
+- Modify: `tools/docker-pc/run.sh`, `tools/docker-phone/run.sh`
+- Create: `tools/phone/hoverboard_stack.sh`, `tools/phone/hoverboard-stack.env`, `tools/phone/hoverboard-stack.service`
+
+- [ ] **Step 1: Container name and no pseudo-terminal in `run.sh`**
+
+Replace the whole of `tools/docker-pc/run.sh` and of `tools/docker-phone/run.sh` (the two stay identical) with:
+```bash
+#!/usr/bin/env bash
+# Opens a shell, or runs the given command, in the ROS2 Humble container.
+# --build rebuilds the image first (needed after editing the Dockerfile).
+# CONTAINER_NAME, if set, names the container (the phone autostart service uses it).
+set -euo pipefail
+cd "$(dirname "$0")"
+export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+if [[ "${1:-}" == "--build" ]]; then
+    shift
+    docker compose build
+fi
+run_args=(--rm)
+if [[ -n "${CONTAINER_NAME:-}" ]]; then
+    run_args+=(--name "$CONTAINER_NAME")
+fi
+if [[ ! -t 0 ]]; then
+    run_args+=(-T)   # No terminal on stdin, e.g. under systemd
+fi
+exec docker compose run "${run_args[@]}" humble "$@"
+```
+
+- [ ] **Step 2: Check `run.sh` (PC)**
+
+Run: `tools/docker-pc/run.sh echo ok < /dev/null`
+Expected: `ok`, with no `the input device is not a TTY` error.
+
+Run:
+```bash
+CONTAINER_NAME=hb-name-test tools/docker-pc/run.sh sleep 15 < /dev/null &
+sleep 5; docker ps --filter name=hb-name-test --format '{{.Names}}'; wait
+```
+Expected: `hb-name-test`.
+
+Run: `tools/docker-pc/run.sh`, then `exit`. Expected: an interactive shell with a prompt, as before.
+
+- [ ] **Step 3: Write the start script**
+
+Create `tools/phone/hoverboard_stack.sh`:
+```bash
+#!/usr/bin/env bash
+# Starts the robot stack chosen by MODE, MAP and ESP_HOST (from /etc/hoverboard/stack.env).
+# Run by hoverboard-stack.service at boot, in a container named hoverboard-stack, without RViz.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+MODE="${MODE:-navigation}"
+ESP_HOST="${ESP_HOST:-192.168.7.1}"
+WIFI_IF="${WIFI_IF:-wlan0}"
+
+wifi_up() {
+    ip -4 -o addr show dev "$WIFI_IF" 2> /dev/null | grep -q inet
+}
+
+# Fast DDS picks its interfaces when a node starts: without WiFi the PC cannot see the stack.
+for _ in $(seq 60); do
+    wifi_up && break
+    sleep 1
+done
+if ! wifi_up; then
+    echo "No address on $WIFI_IF after 60 s: starting anyway, the stack is not visible from the PC" >&2
+fi
+
+export RVIZ=false CONTAINER_NAME=hoverboard-stack
+case "$MODE" in
+    navigation)
+        exec "$REPO_ROOT/scripts/start_navigation.sh" "${MAP:?MAP is not set in /etc/hoverboard/stack.env}" "$ESP_HOST" ;;
+    mapping)
+        exec "$REPO_ROOT/scripts/start_mapping.sh" "$ESP_HOST" ;;
+    *)
+        echo "Unknown MODE '$MODE' in /etc/hoverboard/stack.env: use navigation or mapping" >&2
+        exit 1 ;;
+esac
+```
+Run: `chmod +x tools/phone/hoverboard_stack.sh`
+
+- [ ] **Step 4: Write the configuration and the unit**
+
+Create `tools/phone/hoverboard-stack.env`:
+```bash
+# Install as /etc/hoverboard/stack.env on the phone. Read at each start of hoverboard-stack.service.
+# MODE: navigation (AMCL on the saved map MAP) or mapping (slam_toolbox builds a new map).
+MODE=navigation
+# Map name in ros2/hoverboard_bringup/maps, without .yaml
+MAP=home_map
+# USB tethering
+ESP_HOST=192.168.7.1
+```
+
+Create `tools/phone/hoverboard-stack.service`:
+```ini
+# Install as /etc/systemd/system/hoverboard-stack.service on the phone, with hoverboard-stack.env
+# as /etc/hoverboard/stack.env. Starts the ROS2 robot stack in Docker at boot.
+# Logs: journalctl -u hoverboard-stack -f
+# Stop it before link_probe: the ESP sends telemetry to one peer only.
+[Unit]
+Description=Hoverboard robot ROS2 stack
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# A permanent error (missing map, wrong MODE) stops the retries
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=robot
+WorkingDirectory=/home/robot/hoverboard-robot
+EnvironmentFile=/etc/hoverboard/stack.env
+ExecStartPre=-/usr/bin/docker rm -f hoverboard-stack
+ExecStart=/home/robot/hoverboard-robot/tools/phone/hoverboard_stack.sh
+ExecStop=/usr/bin/docker stop hoverboard-stack
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- [ ] **Step 5: Check the start script (PC)**
+
+`WIFI_IF=lo` makes the WiFi wait end at once.
+Run: `WIFI_IF=lo MODE=bogus tools/phone/hoverboard_stack.sh; echo "exit $?"`
+Expected: `Unknown MODE 'bogus' ...` and `exit 1`.
+
+Run: `WIFI_IF=lo MODE=navigation MAP=no_such_map tools/phone/hoverboard_stack.sh; echo "exit $?"`
+Expected: `Map 'no_such_map' not found ...`, the list of saved maps (`home_map`) and `exit 1`.
+
+Run: `WIFI_IF=no_such_if MODE=bogus tools/phone/hoverboard_stack.sh; echo "exit $?"`
+Expected: after 60 s `No address on no_such_if ...`, then `Unknown MODE 'bogus' ...` and `exit 1`.
+
+- [ ] **Step 6: Copy the files and the maps to the phone (PC)**
+
+Maps are git-ignored, so the phone clone has none.
+```bash
+rsync -a --exclude build --exclude install --exclude log --exclude __pycache__ ros2 tools scripts robot@<PHONE>:hoverboard-robot/
+rsync -a ros2/hoverboard_bringup/maps/ robot@<PHONE>:hoverboard-robot/ros2/hoverboard_bringup/maps/
+ssh robot@<PHONE> 'ls hoverboard-robot/ros2/hoverboard_bringup/maps; command -v docker; ls -l hoverboard-robot/tools/phone/hoverboard_stack.sh'
+```
+Expected: `home_map.pgm` and `home_map.yaml`; `/usr/bin/docker` (otherwise change the two `/usr/bin/docker` paths in the unit and report); the script executable.
+
+- [ ] **Step 7: Check `run.sh` on the phone (phone)**
+
+Run (from `~/hoverboard-robot`): `tools/docker-phone/run.sh echo ok < /dev/null`
+Expected: `ok`.
+
+- [ ] **Step 8: Install and start the service (phone, ask the user first)**
+
+Robot as in Task 4 Step 2 (wheels lifted, ESP on the phone). The stack does not move the wheels by itself: Nav2 waits for an initial pose and a goal.
+```bash
+cd ~/hoverboard-robot
+sudo install -D -m 0644 tools/phone/hoverboard-stack.env /etc/hoverboard/stack.env
+sudo install -m 0644 tools/phone/hoverboard-stack.service /etc/systemd/system/hoverboard-stack.service
+sudo systemctl daemon-reload && sudo systemctl enable --now hoverboard-stack
+```
+After 1 minute:
+```bash
+systemctl is-active hoverboard-stack
+sudo journalctl -u hoverboard-stack -n 40 --no-pager
+docker exec hoverboard-stack bash -c 'source /opt/hoverboard/ros_env.sh && ros2 node list'
+```
+Expected: `active`; in the log `Finished <<< hoverboard_bringup`, `Bridging to ESP at 192.168.7.1`, no traceback; the node list includes `/hoverboard_bridge`, `/ldlidar`, `/ekf_filter_node`, `/amcl`, `/map_server`, `/controller_server`, `/bt_navigator`.
+
+- [ ] **Step 9: Stop and restart (phone)**
+
+Run: `sudo systemctl stop hoverboard-stack; systemctl is-active hoverboard-stack; docker ps --format '{{.Names}}'`
+Expected: `inactive` and no `hoverboard-stack` container, within 30 s.
+Run: `sudo systemctl start hoverboard-stack`, then after 1 minute repeat the checks of Step 8. Expected: the same result.
+
+---
+
+### Task 7: `hoverboard_rviz` on the PC
+
+No gate. Design: section 2 of the spec.
+
+**Files:**
+- Create: `tools/docker-pc/hoverboard_rviz`, `scripts/hoverboard_rviz.sh`
+- Modify: `tools/docker-pc/Dockerfile`
+
+- [ ] **Step 1: The command in the container**
+
+Create `tools/docker-pc/hoverboard_rviz`:
+```bash
+#!/usr/bin/env bash
+# RViz with the Nav2 view (initial pose, goals), on the stack running on this host or on the robot over the network.
+exec rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz "$@"
+```
+Run: `chmod +x tools/docker-pc/hoverboard_rviz`
+
+In `tools/docker-pc/Dockerfile`, replace:
+```dockerfile
+COPY ros_env.sh entrypoint.sh /opt/hoverboard/
+RUN chmod +x /opt/hoverboard/entrypoint.sh \
+```
+with:
+```dockerfile
+COPY ros_env.sh entrypoint.sh /opt/hoverboard/
+COPY hoverboard_rviz /usr/local/bin/
+RUN chmod +x /opt/hoverboard/entrypoint.sh /usr/local/bin/hoverboard_rviz \
+```
+
+- [ ] **Step 2: The command on the host**
+
+Create `scripts/hoverboard_rviz.sh`:
+```bash
+#!/usr/bin/env bash
+# Opens RViz on this PC, in the tools/docker-pc container, on the stack running on the robot phone or on this PC.
+# Link it once as a command: ln -s "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz
+set -euo pipefail
+# The phone image has no RViz, so this does not use common.sh, which picks the container by architecture.
+REPO_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+
+if [[ -z "${DISPLAY:-}" ]]; then
+    echo "hoverboard_rviz needs a display" >&2
+    exit 1
+fi
+xhost +local: > /dev/null
+exec "$REPO_ROOT/tools/docker-pc/run.sh" hoverboard_rviz "$@"
+```
+Run: `chmod +x scripts/hoverboard_rviz.sh`
+
+- [ ] **Step 3: Build and check (PC)**
+
+Run: `tools/docker-pc/run.sh --build which hoverboard_rviz`
+Expected: `/usr/local/bin/hoverboard_rviz`; only the last layers are rebuilt.
+
+Run: `mkdir -p ~/.local/bin && ln -sf "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz && (cd /tmp && hoverboard_rviz)`
+Expected: RViz opens with the Nav2 panels and the "2D Pose Estimate" and "Nav2 Goal" tools (no data: no stack runs). Close it. Running it from `/tmp` checks that the link works from any folder.
+
+Run: `tools/docker-pc/run.sh`, then in it `hoverboard_rviz`. Expected: the same window. Close it and `exit`.
+
+---
+
+### Task 8: Documentation
+
+**Files:**
+- Modify: `tools/phone/README.md`, `tools/docker-pc/README.md`, `tools/docker-phone/README.md`, `ros2/README.md`
+
+- [ ] **Step 1: Phone README**
+
+In `tools/phone/README.md`, insert before `## Known issues`:
+````markdown
+## 10. Start the stack at boot
+`hoverboard-stack.service` runs `scripts/start_navigation.sh` (or `start_mapping.sh`) at each boot, without RViz, in a
+container named `hoverboard-stack`. Maps are not in git: copy them from the PC once (from the repo root):
+```bash
+rsync -a ros2/hoverboard_bringup/maps/ robot@<PHONE>:hoverboard-robot/ros2/hoverboard_bringup/maps/
+```
+Then on the phone, from `~/hoverboard-robot`:
+```bash
+sudo install -D -m 0644 tools/phone/hoverboard-stack.env /etc/hoverboard/stack.env
+sudo install -m 0644 tools/phone/hoverboard-stack.service /etc/systemd/system/hoverboard-stack.service
+sudo systemctl daemon-reload && sudo systemctl enable --now hoverboard-stack
+```
+`/etc/hoverboard/stack.env` chooses what starts:
+
+| Variable | Value |
+|---|---|
+| `MODE` | `navigation` (AMCL on `MAP`) or `mapping` (`slam_toolbox` builds a new map) |
+| `MAP` | Map name in `ros2/hoverboard_bringup/maps/`, without `.yaml` |
+| `ESP_HOST` | `192.168.7.1` (USB tethering) |
+
+| To | Run on the phone |
+|---|---|
+| Read the logs | `journalctl -u hoverboard-stack -f` |
+| Stop it, e.g. before `link_probe` (the ESP talks to one peer only) | `sudo systemctl stop hoverboard-stack` |
+| Apply a `git pull` or a change of `stack.env` | `sudo systemctl restart hoverboard-stack` |
+| Not start it at boot | `sudo systemctl disable hoverboard-stack` |
+| Open a shell in it | `docker exec -it hoverboard-stack bash`, then `source /opt/hoverboard/ros_env.sh` |
+| Save the map in `mapping` mode | `scripts/save_map.sh <name>` (on the phone: the map is saved where the script runs) |
+| Drive with the keyboard | `scripts/teleop.sh` |
+
+At boot the service waits up to 60 s for the WiFi: a stack started without it drives the robot but stays invisible
+to the PC until it restarts. The ESP can be connected after the boot. Nav2 moves the robot only after an initial pose
+and a goal sent from RViz.
+
+## 11. Monitor from the PC
+On a PC on the same network: `hoverboard_rviz` (see [`tools/docker-pc/README.md`](../docker-pc/README.md)). The PC
+must not run its own stack at the same time: both use `ROS_DOMAIN_ID` 0.
+
+````
+
+- [ ] **Step 2: PC container README**
+
+Append to `tools/docker-pc/README.md`:
+````markdown
+
+## RViz on the robot
+
+`hoverboard_rviz` opens RViz with the Nav2 view ("2D Pose Estimate", "Nav2 Goal") on the stack running on the
+on-board phone, over the home network, or on this PC. Rebuild the image once to get it (`run.sh --build`).
+```
+scripts/hoverboard_rviz.sh                                             # from the repo root
+ln -s "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz   # once, then from anywhere: hoverboard_rviz
+```
+In a container shell (`run.sh`) the command is `hoverboard_rviz` too. Do not start a stack on this PC while the phone
+runs one: both use `ROS_DOMAIN_ID` 0. If RViz shows nothing from the phone, run `run.sh ros2 topic list`: if the phone
+topics are missing, DDS discovery does not cross the network.
+````
+
+- [ ] **Step 3: Phone container README**
+
+Append to `tools/docker-phone/README.md`:
+```markdown
+At boot the phone runs the stack in this container by itself: see "Start the stack at boot" in
+[`tools/phone/README.md`](../phone/README.md). Stop it (`sudo systemctl stop hoverboard-stack`) before starting
+another stack or `link_probe`.
+```
+
+- [ ] **Step 4: ROS2 README**
+
+In `ros2/README.md`, insert before `## What the scripts run`:
+```markdown
+## Run on the on-board phone
+The phone starts `start_navigation.sh` (or `start_mapping.sh`) by itself at boot, without RViz: see
+"Start the stack at boot" in [`tools/phone/README.md`](../tools/phone/README.md). On the PC, `scripts/hoverboard_rviz.sh`
+(or `hoverboard_rviz` once linked, see [`tools/docker-pc`](../tools/docker-pc/README.md)) opens RViz on it.
+`teleop.sh` and `save_map.sh` run on the phone over SSH; `save_map.sh` saves the map on the machine where it runs.
+Never run a stack on the PC and on the phone at the same time: they share `ROS_DOMAIN_ID` 0.
+
+```
+In the table under `## What the scripts run`, add the row:
+```markdown
+| `scripts/hoverboard_rviz.sh` | `rviz2` with the Nav2 view, always in `tools/docker-pc` |
+```
+
+---
+
+### Task 9: Functional test on the robot
+
+**Pass:** all five steps below give the expected result. On a failure, stop and report: Task 10 does not run.
+
+Robot on the floor in the area of `home_map`, near where mapping started. Phone on the robot so that the OTG cable cannot pull; ESP on the phone (setup P). PC on the same WiFi as the phone. Hand near the hoverboard power button whenever the robot can move.
+
+- [ ] **Step 1: Unattended boot (phone)**
+
+Run: `ssh -t robot@<PHONE> sudo reboot`. Within 3 minutes: `ssh robot@<PHONE> systemctl is-active hoverboard-stack`. If the phone does not come back, see "Known issues" in `tools/phone/README.md` and count it as a failed boot.
+Then `ssh robot@<PHONE>`, `docker exec -it hoverboard-stack bash`, `source /opt/hoverboard/ros_env.sh`, and:
+```bash
+timeout 20 ros2 topic hz /scan; timeout 20 ros2 topic hz /odom; timeout 20 ros2 topic hz /imu/data
+```
+Expected: `active`; rates as in Gate 4 (`/scan` 7.0 Hz, `/odom` 50 Hz, `/imu/data` 50 Hz). Note `uptime` at the moment the service was active.
+
+- [ ] **Step 2: Topics from the PC (PC)**
+
+Run: `tools/docker-pc/run.sh ros2 topic list`
+Expected: among others `/scan`, `/map`, `/odom`, `/amcl_pose`. If they are missing while the phone is reachable, DDS multicast does not cross the network: stop and report. The fallback (Fast DDS unicast peer) is decided with the user, see section 3 of the spec.
+
+- [ ] **Step 3: RViz and one goal (PC)**
+
+Run: `hoverboard_rviz`
+Expected: the map and the scan appear. Set "2D Pose Estimate" at the real robot position; the scan must line up with the map walls. Send a "Nav2 Goal" about 1 m ahead, in free space. Expected: the robot reaches it and stops. Note the delay seen in RViz (WiFi RTT is about 150 ms).
+
+- [ ] **Step 4: Stop and start with RViz open (phone, then PC)**
+
+Run (phone): `sudo systemctl stop hoverboard-stack`. Expected: the scan stops updating in RViz.
+Run (phone): `sudo systemctl start hoverboard-stack`. Expected: within 1 minute the scan updates again in the same RViz window; set the initial pose again.
+
+- [ ] **Step 5: ESP connected after the boot (phone)**
+
+Unplug the OTG cable from the phone. Run: `ssh -t robot@<PHONE> sudo reboot`. One minute after `systemctl is-active hoverboard-stack` returns `active`, plug the OTG cable in.
+Expected: within 30 s, in `docker exec -it hoverboard-stack bash` (after `source /opt/hoverboard/ros_env.sh`), `timeout 10 ros2 topic hz /odom` shows about 50 Hz, with no restart of the service (`systemctl show -p NRestarts hoverboard-stack` is `NRestarts=0`).
+
+Record the result in "Gate results", row "Autostart and remote RViz".
+
+---
+
+### Task 10: Gate 5, load, temperature and power
+
+Runs only if Task 9 passed.
+
+**Pass:** 5 minutes with the autostarted navigation stack, RViz open on the PC and four CPU stress workers running, with: `/scan` within 0.5 Hz of its rate in Gate 4; then, with the stack stopped, less than 0.1% of datagrams lost and no `CMD_TIMEOUT` in 5 minutes under the same stress load; no reboot; no thermal shutdown; `cpu4` frequency at the end at least 70% of its maximum; estimated autonomy of at least 1 hour.
+
+5 minutes instead of the 30 first planned, by user decision on 2026-12-06: this is a home hobby robot used in short sessions. The 1-hour threshold is a starting value: the user can change it. The stress workers add to the real navigation load as a worst case; the mapping load (`slam_toolbox`) is not measured.
 
 Run in setup P only (see Power setups): it shows the autonomy on the battery alone.
 
@@ -490,46 +879,55 @@ Run: `chmod +x tools/phone/log_health.sh`
 Run: `rm -f /tmp/health.csv; timeout 25 tools/phone/log_health.sh /tmp/health.csv; cat /tmp/health.csv`
 Expected: the header and 3 data lines. Fields that do not exist on the machine show `-`.
 
-Run (PC): repeat the `rsync` of Task 4 Step 1.
+Run (PC): repeat the first `rsync` of Task 6 Step 6.
 
 - [ ] **Step 3: Start from a known state**
 
-Charge the phone above 80% and note the level. Charge it only while powered off (see the safety rules). Connect the robot as in Task 4 Step 2; in setup E, put the USB power meter between the power bank and the Y-cable; in setup P, between the OTG adapter and the ESP. Start the bridge and the LIDAR driver as in Task 5 Steps 5 and 6.
+Charge the phone above 80% and note the level. Charge it only while powered off (see the safety rules). Connect the robot as in Task 4 Step 2, with the USB power meter between the OTG adapter and the ESP if one is available. Boot the phone with the ESP connected and check `systemctl is-active hoverboard-stack` is `active`. On the PC, run `hoverboard_rviz`, set the initial pose and leave RViz open.
 
-- [ ] **Step 4: Run 30 minutes under load (phone, three more SSH shells)**
+- [ ] **Step 4: Run 5 minutes under load (phone, three SSH shells)**
 
 ```bash
-# Shell A, stop with Ctrl+C when the 30 minutes end
+# Shell A, stop with Ctrl+C when the 5 minutes end
 ~/hoverboard-robot/tools/phone/log_health.sh ~/g5_load.csv
 # Shell B
-stress-ng --cpu 4 --timeout 1800 --metrics-brief
-# Shell C, in the bridge container as in Task 5 Step 6
-PYTHONUNBUFFERED=1 timeout 1800 ros2 topic hz /scan | tee /tmp/scan_hz.log
+stress-ng --cpu 4 --timeout 300 --metrics-brief
+# Shell C: docker exec -it hoverboard-stack bash, then source /opt/hoverboard/ros_env.sh
+PYTHONUNBUFFERED=1 timeout 300 ros2 topic hz /scan | tee /tmp/scan_hz.log
 ```
 Note the USB power meter current at the start and the end. At the end, run `uptime; cat /sys/devices/system/cpu/cpu4/cpufreq/cpuinfo_max_freq` on the phone.
 Expected: the last lines of the `ros2 topic hz` output show the `/scan` rate within 0.5 Hz of Gate 4; `uptime` longer than the test; no shutdown.
 
 - [ ] **Step 5: Link loss under load (phone)**
 
-Stop the ROS2 nodes: the ESP sends telemetry to one peer, so the bridge and `link_probe` must not run at once. Start the stress load again: `stress-ng --cpu 4 --timeout 300 &`
-Run (from `~/hoverboard-robot/ros2/hoverboard_bridge`): `python3 -m hoverboard_bridge.link_probe --host 192.168.7.1 --duration 300 > ~/g5.log; grep -c CMD_TIMEOUT ~/g5.log; tail -n 3 ~/g5.log`
+Stop the stack: the ESP sends telemetry to one peer, so the bridge and `link_probe` must not run at once.
+Run: `sudo systemctl stop hoverboard-stack; stress-ng --cpu 4 --timeout 300 &`
+Run (from `~/hoverboard-robot/ros2/hoverboard_bridge`): `python3 -u -m hoverboard_bridge.link_probe --host 192.168.7.1 --duration 300 > ~/g5.log; grep -c CMD_TIMEOUT ~/g5.log; tail -n 3 ~/g5.log`
 Expected: `0` `CMD_TIMEOUT`, `lost` under 0.1%.
+Run: `sudo systemctl start hoverboard-stack`
 
 - [ ] **Step 6: Autonomy (phone)**
 
-Run: `head -2 ~/g5_load.csv; tail -1 ~/g5_load.csv`
-Compute `drop_pct_per_hour = 2 * (capacity_start - capacity_end)` and `autonomy_h = 100 / drop_pct_per_hour`. If the capacity did not fall, the autonomy condition passes as long as the external input stays connected. If `capacity_pct` is `-`, use `voltage_uv` and `status` and report that no percentage is available.
-Report for each setup: the `capacity` trend (`status` is not reliable on this phone), the `current_ua` sign, the peak temperature, the `cpu4_khz` at the end against `cpuinfo_max_freq`, and the power meter current. In setup E, this current decides whether the robot step-down can feed the phone in the final setup: compare it with the rating of the DSN-mini-360 module plus the LIDAR and IMU consumption. Record Gate 5.
+In 5 minutes `capacity` moves by 1 to 3 percent points, too coarse for an estimate, so the autonomy comes from the mean power. Nominal battery energy: 4000 mAh at 3.85 V, 15.4 Wh.
+Run:
+```bash
+head -2 ~/g5_load.csv; tail -1 ~/g5_load.csv
+awk -F, '$1 != "time" && $4 != "-" && $5 != "-" { p += $4 / 1e6 * $5 / 1e6; n++ }
+    END { p = p / n; if (p < 0) p = -p; printf "mean power %.2f W over %d samples, autonomy %.1f h\n", p, n, 15.4 / p }' ~/g5_load.csv
+```
+Expected: a mean power line with about 30 samples. If `voltage_uv` or `current_ua` is `-` in every line, use `drop_pct_per_hour = 12 * (capacity_start - capacity_end)` and `autonomy_h = 100 / drop_pct_per_hour`, and report that the estimate is coarse.
+Report: the autonomy, the `capacity` drop as a cross-check (`status` is not reliable on this phone), the `current_ua` sign, the peak temperature, the `cpu4_khz` at the end against `cpuinfo_max_freq`, and the power meter current if measured. Record Gate 5.
 
 ---
 
-### Task 7: Decide how to proceed
+### Task 11: Decide how to proceed
 
 - [ ] **Step 1: Apply the decision table**
 
 | Result | Next step |
 |---|---|
-| All gates pass | Write the follow-up plan: power from the robot, mounting and cooling, ROS2 autostart at boot, kernel update procedure, full Nav2 load check |
+| All gates pass | Write the follow-up plan: power from the robot, mounting and cooling, kernel update procedure, mapping (`slam_toolbox`) load check |
+| Task 9 fails | Autostart or DDS problem: fix it and repeat Task 9 before Gate 5 |
 | Gate 1 fails | WiFi or boot problem: try the other kernel variant or a newer image once. Then try Mobian, or replace the phone |
 | Gate 2 fails in both setups | Try a powered hub, then the Kali NetHunter Pro procedure on Mobian. Otherwise replace the phone. WiFi to the ESP is not a fallback on this board (`esp32s3/README.md`, "Link results") |
 | Gate 3 fails | Same as Gate 2, after trying another cable and the other power setup |
@@ -554,11 +952,13 @@ Fill in while running the plan.
 | 2. USB host and ESP network | 2026-12-06 | Pass in setup P (setup E not tested) | ESP `303a:4000` via `cdc_ncm`, `192.168.7.2` by DHCP; 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms (PC: 2.3 / 3.9 ms); 3 of 3 replugs and 1 reboot with the ESP connected recovered; port voltage and ESP current not measured (no tool reached the pins, no power meter); battery 46% to 35% in about 1 h of bench work. Open: since host mode, WiFi failed to start on 2 boots (`ath10k ... -110`) and 1 boot hung at the logo and rebooted by itself; with the phone reachable only over WiFi, unattended boots are not yet reliable |
 | 3. Link quality | 2026-12-06 | Pass | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; link cut: wheels stopped at once by eye, about 0.4 s from the ticks; link back by itself |
 | 4. ROS2 container | 2026-12-06 | Pass | `tools/docker-phone` (`ros:humble`, arm64): image and workspace build 691 s, image 3.37 GB; `/scan` 7.0 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz, the same as on the development PC (7.0 / 50 / 50.2); load average 0.85 on 8 cores with the bridge and the LIDAR driver |
-| 5. Load, temperature, power | | | per setup: `/scan` rate, lost, peak temperature, `cpu4` end/max, charging, power meter current, autonomy |
+| Autostart and remote RViz (Task 9) | | | boot to `active` time; `/scan`, `/odom`, `/imu/data` rates; topics seen from the PC; goal reached; stop/start; ESP connected after boot |
+| 5. Load, temperature, power | | | 5 min, navigation stack + RViz + 4 stress workers: `/scan` rate, lost, peak temperature, `cpu4` end/max, mean power, autonomy, `capacity` drop |
 
 ## Out of scope
 
 - Powering the phone from the robot, mounting, cooling.
-- Starting ROS2 at boot, RViz on a remote PC over the phone WiFi.
 - The procedure for kernel updates after the gates.
-- Real SLAM and Nav2 load on the phone.
+- `slam_toolbox` (mapping) load on the phone.
+- Mapping from the PC while the stack runs on the phone (the map would be saved on the PC).
+- Fast DDS discovery server or unicast profile, unless Task 9 Step 2 fails.
