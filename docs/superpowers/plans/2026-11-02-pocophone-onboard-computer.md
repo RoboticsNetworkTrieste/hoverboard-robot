@@ -12,6 +12,32 @@ This plan runs in parallel with `2026-10-25-hoverboard-bringup-and-navigation.md
 
 ---
 
+## Status and open issues (2026-12-12)
+
+Gates 1-4 passed on 2026-12-06. Tasks 6-8 (autostart service, `hoverboard_rviz`, documentation) are not done yet.
+On 2026-12-12 Task 9 Steps 2 and 3 were run with the stack started by hand over SSH instead of the service: the
+procedure is in `tools/phone/README.md`, "Run the robot with RViz on the PC".
+
+Open issues:
+- **ESP not seen on the port, two boots in a row (2026-12-12, not reproduced).** In the first two boots of the day
+  (cold power-on after 6 days off, then a power-off with the key and a new power-on) no USB device ever appeared:
+  the ESP of the robot and a second ESP plugged in later gave no `303a` in `lsusb` and no USB message in the kernel
+  log, while `poco-usb status` showed `host` (xHCI active), `usb_vbus` was `enabled` and `poco-vbus-gate` had run.
+  The hoverboard gave the 3 low beeps (serial timeout) and the LIDAR did not spin: the ESP firmware drives both with
+  no USB host, so no 5 V reached the ESP. Since the second ESP failed too, the fault was on the phone side (port
+  output, adapter or contact), not in the ESP or its wiring. From the third boot on everything worked: ESP present
+  at boot; unplugged and replugged 15 s later with the phone on; phone booted with the port empty and the ESP
+  plugged in afterwards (`usb1` was runtime-suspended and woke at once). The hoverboard stayed on in all cases.
+  Ruled out: `usb1` runtime suspend, low phone battery (86%), charger mode. The regulator `state` reports the
+  enable command, not the real port voltage, so it cannot tell whether 5 V is out. Next time it happens, before
+  rebooting: read the port voltage with a USB power meter between the OTG adapter and the cable, and try a USB
+  stick. Workaround: power the phone off and on again.
+- **DDS blocked by the phone firewall** (closed 2026-12-12). The postmarketOS input policy is `drop`, so the PC saw
+  only its own topics. `tools/phone/60_ros2_dds.nft` accepts UDP 7400-7700 from `192.168.1.0/24` on `wlan*`
+  (README step 10). The fallback of the spec (unicast peer) was not needed; the PC firewall (`ufw`) needed no change.
+
+---
+
 ## Known facts and risks
 
 Checked on 2026-11-02:
@@ -803,12 +829,12 @@ timeout 20 ros2 topic hz /scan; timeout 20 ros2 topic hz /odom; timeout 20 ros2 
 ```
 Expected: `active`; rates as in Gate 4 (`/scan` 7.0 Hz, `/odom` 50 Hz, `/imu/data` 50 Hz). Note `uptime` at the moment the service was active.
 
-- [ ] **Step 2: Topics from the PC (PC)**
+- [x] **Step 2: Topics from the PC (PC)** (2026-12-12, stack started by hand: at first only `/rosout` and `/parameter_events`, the phone firewall dropped DDS; after `60_ros2_dds.nft` all the phone topics, `/scan` 7.0 Hz and `/odom` about 50 Hz on the PC, gaps up to 0.3-0.5 s)
 
 Run: `tools/docker-pc/run.sh ros2 topic list`
 Expected: among others `/scan`, `/map`, `/odom`, `/amcl_pose`. If they are missing while the phone is reachable, DDS multicast does not cross the network: stop and report. The fallback (Fast DDS unicast peer) is decided with the user, see section 3 of the spec.
 
-- [ ] **Step 3: RViz and one goal (PC)**
+- [x] **Step 3: RViz and one goal (PC)** (2026-12-12: map, scan and pose shown; after the initial pose the `map` frame warnings stopped; several goals reached. RViz in software rendering, no GPU in the container. Delay not measured)
 
 Run: `hoverboard_rviz`
 Expected: the map and the scan appear. Set "2D Pose Estimate" at the real robot position; the scan must line up with the map walls. Send a "Nav2 Goal" about 1 m ahead, in free space. Expected: the robot reaches it and stops. Note the delay seen in RViz (WiFi RTT is about 150 ms).
@@ -952,7 +978,7 @@ Fill in while running the plan.
 | 2. USB host and ESP network | 2026-12-06 | Pass in setup P (setup E not tested) | ESP `303a:4000` via `cdc_ncm`, `192.168.7.2` by DHCP; 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms (PC: 2.3 / 3.9 ms); 3 of 3 replugs and 1 reboot with the ESP connected recovered; port voltage and ESP current not measured (no tool reached the pins, no power meter); battery 46% to 35% in about 1 h of bench work. Open: since host mode, WiFi failed to start on 2 boots (`ath10k ... -110`) and 1 boot hung at the logo and rebooted by itself; with the phone reachable only over WiFi, unattended boots are not yet reliable |
 | 3. Link quality | 2026-12-06 | Pass | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; link cut: wheels stopped at once by eye, about 0.4 s from the ticks; link back by itself |
 | 4. ROS2 container | 2026-12-06 | Pass | `tools/docker-phone` (`ros:humble`, arm64): image and workspace build 691 s, image 3.37 GB; `/scan` 7.0 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz, the same as on the development PC (7.0 / 50 / 50.2); load average 0.85 on 8 cores with the bridge and the LIDAR driver |
-| Autostart and remote RViz (Task 9) | | | boot to `active` time; `/scan`, `/odom`, `/imu/data` rates; topics seen from the PC; goal reached; stop/start; ESP connected after boot |
+| Autostart and remote RViz (Task 9) | 2026-12-12 | Partial: Steps 2 and 3 pass with the stack started by hand; Steps 1 and 4 need Task 6; Step 5 not run (hot plug worked in a manual check, see Status) | `/scan` 7.0 Hz, `/odom` about 50 Hz seen from the PC; DDS needed `60_ros2_dds.nft` on the phone; goals reached. To measure: boot to `active` time; `/scan`, `/odom`, `/imu/data` rates; topics seen from the PC; goal reached; stop/start; ESP connected after boot |
 | 5. Load, temperature, power | | | 5 min, navigation stack + RViz + 4 stress workers: `/scan` rate, lost, peak temperature, `cpu4` end/max, mean power, autonomy, `capacity` drop |
 
 ## Out of scope

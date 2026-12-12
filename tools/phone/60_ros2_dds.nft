@@ -1,0 +1,8 @@
+#!/usr/sbin/nft -f
+# ROS2 DDS discovery and data from PCs on the home network (Fast DDS, ROS_DOMAIN_ID 0 to ~10).
+# Without it the default input policy drops them and a PC sees no topics of the phone.
+table inet filter {
+	chain input {
+		iifname "wlan*" ip saddr 192.168.1.0/24 udp dport 7400-7700 accept comment "ROS2 DDS from the home network"
+	}
+}

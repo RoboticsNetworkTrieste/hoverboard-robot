@@ -144,6 +144,57 @@ Update with `git pull`. To try uncommitted changes from the PC, copy them over t
 `git checkout . && git clean -fd` on the phone drops them. Then build and use the container as described in
 [`tools/docker-phone/README.md`](../docker-phone/README.md).
 
+## 10. Firewall for ROS2
+The default firewall drops incoming DDS traffic, so a PC would not see the phone topics. `60_ros2_dds.nft` accepts
+it from `192.168.1.0/24` (edit the subnet if the home network differs). From the repo root:
+```bash
+scp tools/phone/60_ros2_dds.nft robot@<PHONE>:/tmp/
+ssh -t robot@<PHONE> 'sudo install -m 0644 /tmp/60_ros2_dds.nft /etc/nftables.d/ && sudo nft -f /etc/nftables.d/60_ros2_dds.nft'
+```
+The second command applies the rule at once without reloading the whole firewall (a reload would also drop the
+Docker rules); at boot the `nftables` service loads it with the others.
+
+## Run the robot with RViz on the PC
+Navigation on a saved map, started by hand on the phone and watched from a PC on the same network. Run the PC
+commands from the repo root.
+
+1. **Power.** Phone off. Connect the ESP to the phone through the OTG adapter, switch the hoverboard on, then power
+   the phone on. The ESP can also be plugged in after the boot.
+2. **Link to the ESP (PC).**
+   ```bash
+   ssh robot@<PHONE> 'lsusb | grep 303a; ping -c 3 192.168.7.1'
+   ```
+   Expected: `303a:4000 Espressif Device` and 3 replies. The hoverboard stops its 3 low beeps and the LIDAR spins.
+   If not: short press of the power key, wait for the screen to go dark, power the phone on again.
+3. **Maps (PC, once, and after each new map).** Maps are not in git:
+   ```bash
+   rsync -a ros2/hoverboard_bringup/maps/ robot@<PHONE>:hoverboard-robot/ros2/hoverboard_bringup/maps/
+   ```
+4. **Stack (PC, in a terminal that stays open).** Ctrl+C stops it; closing the terminal stops it too.
+   ```bash
+   ssh -t robot@<PHONE> 'cd ~/hoverboard-robot && scripts/start_navigation.sh home_map'
+   ```
+   Until the initial pose is set, `Timed out waiting for transform ... "map"` and `AMCL cannot publish a pose`
+   repeat in this log: expected.
+5. **Topics seen from the PC.**
+   ```bash
+   tools/docker-pc/run.sh ros2 topic list --no-daemon --spin-time 15
+   ```
+   Expected: `/scan`, `/map`, `/odom`, `/amcl_pose` among others. Only `/rosout` and `/parameter_events`: step 10
+   is missing on the phone, or the PC firewall blocks the phone (`sudo ufw allow from 192.168.1.0/24 to any port 7400:7700 proto udp`).
+6. **RViz (PC).**
+   ```bash
+   xhost +local:
+   tools/docker-pc/run.sh rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz
+   ```
+   `libGL ... iris` errors are harmless: RViz falls back to software rendering.
+7. **Initial pose and goals (RViz).** "2D Pose Estimate" at the real robot position and heading: the scan must line
+   up with the map walls and the `map` messages stop. Then "Nav2 Goal" in free space. Keep a hand near the
+   hoverboard power button. The view lags by a few tenths of a second over WiFi.
+
+Do not start a stack on the PC at the same time: both use `ROS_DOMAIN_ID` 0. If the ESP link drops, restart the
+stack (step 4): the EKF keeps integrating without input and the pose becomes wrong.
+
 ## Known issues
 | Symptom | What to do |
 |---|---|
@@ -151,3 +202,4 @@ Update with `git pull`. To try uncommitted changes from the PC, copy them over t
 | Boot stuck on the postmarketOS logo | Wait: the phone reboots by itself; otherwise hold Power for about 10 s |
 | Phone not reachable after a flash | FASTBOOT screen (Power and Volume Down), flash the saved boot image |
 | Battery `status` says charging when it is not | Trust the `capacity` trend in `/sys/class/power_supply/qcom-battery` |
+| No USB device seen on the port (no `303a` in `lsusb`, nothing in the kernel log) although `poco-usb status` shows `host`; hoverboard beeps 3 times, LIDAR still (ESP unpowered) | Seen on 2026-12-12 in two boots, then not again. Before rebooting, if possible measure the port voltage with a USB power meter and try a USB stick; then power the phone off and on again |
