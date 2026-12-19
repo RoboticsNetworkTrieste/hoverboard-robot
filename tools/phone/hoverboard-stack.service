@@ -1,0 +1,28 @@
+# Install as /etc/systemd/system/hoverboard-stack.service on the phone, with hoverboard-stack.env
+# as /etc/hoverboard/stack.env. Starts the ROS2 robot stack in Docker at boot.
+# Logs: journalctl -u hoverboard-stack -f
+# Stop it before link_probe: the ESP sends telemetry to one peer only.
+[Unit]
+Description=Hoverboard robot ROS2 stack
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# A permanent error (missing map, wrong MODE) stops the retries
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=robot
+WorkingDirectory=/home/robot/hoverboard-robot
+EnvironmentFile=/etc/hoverboard/stack.env
+ExecStartPre=-/usr/bin/docker rm -f hoverboard-stack
+ExecStart=/home/robot/hoverboard-robot/tools/phone/hoverboard_stack.sh
+ExecStop=/usr/bin/docker stop hoverboard-stack
+# ros2 launch exits with 130 when docker stop ends it: a clean stop, not a failure
+SuccessExitStatus=130 143
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

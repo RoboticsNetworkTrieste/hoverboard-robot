@@ -75,10 +75,11 @@ The bootloader has no charging screen of its own: with a charger the phone boots
 
 ## 5. Port and power key configuration (from the repo root)
 ```bash
-scp tools/phone/poco-vbus-gate.conf tools/phone/poco-vbus-gate.service tools/phone/50-poco-powerkey.conf robot@<PHONE>:/tmp/
+scp tools/phone/poco-vbus-gate.conf tools/phone/poco-vbus-gate.service tools/phone/50-poco-powerkey.conf tools/phone/50-hoverboard-keep-ipc.conf robot@<PHONE>:/tmp/
 ssh -t robot@<PHONE> 'cd /tmp && sudo install -m 0644 poco-vbus-gate.conf /etc/modprobe.d/ &&
   sudo install -m 0644 poco-vbus-gate.service /etc/systemd/system/ &&
   sudo install -D -m 0644 50-poco-powerkey.conf /etc/systemd/logind.conf.d/50-poco-powerkey.conf &&
+  sudo install -m 0644 50-hoverboard-keep-ipc.conf /etc/systemd/logind.conf.d/ &&
   sudo systemctl daemon-reload && sudo systemctl enable poco-vbus-gate.service'
 ```
 | File | Effect |
@@ -86,6 +87,7 @@ ssh -t robot@<PHONE> 'cd /tmp && sudo install -m 0644 poco-vbus-gate.conf /etc/m
 | `poco-vbus-gate.conf` | Keeps the VBUS driver from loading on its own |
 | `poco-vbus-gate.service` | Loads it only on a normal boot with nothing powering the port |
 | `50-poco-powerkey.conf` | A short press of the power key powers the phone off cleanly |
+| `50-hoverboard-keep-ipc.conf` | Keeps the shared memory of the ROS2 nodes when the last SSH session closes (from the next boot) |
 
 ## 6. Save the boot image
 ```bash
@@ -154,46 +156,59 @@ ssh -t robot@<PHONE> 'sudo install -m 0644 /tmp/60_ros2_dds.nft /etc/nftables.d/
 The second command applies the rule at once without reloading the whole firewall (a reload would also drop the
 Docker rules); at boot the `nftables` service loads it with the others.
 
-## Run the robot with RViz on the PC
-Navigation on a saved map, started by hand on the phone and watched from a PC on the same network. Run the PC
-commands from the repo root.
+## 11. Start the stack at boot
+`hoverboard-stack.service` starts the navigation stack at each boot, without RViz, in a container named
+`hoverboard-stack`. It needs `50-hoverboard-keep-ipc.conf` (step 5). Maps are not in git: copy them once, and after
+each new map. From the repo root on the PC:
+```bash
+rsync -a ros2/hoverboard_bringup/maps/ robot@<PHONE>:hoverboard-robot/ros2/hoverboard_bringup/maps/
+ssh -t robot@<PHONE> 'cd ~/hoverboard-robot &&
+  sudo install -D -m 0644 tools/phone/hoverboard-stack.env /etc/hoverboard/stack.env &&
+  sudo install -m 0644 tools/phone/hoverboard-stack.service /etc/systemd/system/ &&
+  sudo systemctl daemon-reload && sudo systemctl enable --now hoverboard-stack'
+```
+`/etc/hoverboard/stack.env` chooses what starts: `MODE` (`navigation` or `mapping`), `MAP` (map name without `.yaml`)
+and `ESP_HOST`.
 
-1. **Power.** Phone off. Connect the ESP to the phone through the OTG adapter, switch the hoverboard on, then power
-   the phone on. The ESP can also be plugged in after the boot.
-2. **Link to the ESP (PC).**
-   ```bash
-   ssh robot@<PHONE> 'lsusb | grep 303a; ping -c 3 192.168.7.1'
-   ```
-   Expected: `303a:4000 Espressif Device` and 3 replies. The hoverboard stops its 3 low beeps and the LIDAR spins.
-   If not: short press of the power key, wait for the screen to go dark, power the phone on again.
-3. **Maps (PC, once, and after each new map).** Maps are not in git:
-   ```bash
-   rsync -a ros2/hoverboard_bringup/maps/ robot@<PHONE>:hoverboard-robot/ros2/hoverboard_bringup/maps/
-   ```
-4. **Stack (PC, in a terminal that stays open).** Ctrl+C stops it; closing the terminal stops it too.
-   ```bash
-   ssh -t robot@<PHONE> 'cd ~/hoverboard-robot && scripts/start_navigation.sh home_map'
-   ```
-   Until the initial pose is set, `Timed out waiting for transform ... "map"` and `AMCL cannot publish a pose`
-   repeat in this log: expected.
-5. **Topics seen from the PC.**
-   ```bash
-   tools/docker-pc/run.sh ros2 topic list --no-daemon --spin-time 15
-   ```
-   Expected: `/scan`, `/map`, `/odom`, `/amcl_pose` among others. Only `/rosout` and `/parameter_events`: step 10
-   is missing on the phone, or the PC firewall blocks the phone (`sudo ufw allow from 192.168.1.0/24 to any port 7400:7700 proto udp`).
-6. **RViz (PC).**
+| To | Run on the phone |
+|---|---|
+| Read the logs | `journalctl -u hoverboard-stack -f` |
+| Stop it, e.g. before `link_probe` (the ESP talks to one peer only) | `sudo systemctl stop hoverboard-stack` |
+| Apply a `git pull` or a change of `stack.env` | `sudo systemctl restart hoverboard-stack` |
+| Not start it at boot | `sudo systemctl disable hoverboard-stack` |
+| Open a shell in it | `docker exec -it hoverboard-stack bash`, then `source /opt/hoverboard/ros_env.sh` |
+
+At boot the service waits up to 60 s for the WiFi: a stack started without it drives the robot but stays invisible
+to the PC until it restarts.
+
+## Run the robot with RViz on the PC
+Navigation on the saved map, with the stack started by the phone at boot. The PC is on the same network.
+
+1. **Home.** Put the robot where mapping started, with the same heading: the stack always starts localized there
+   (`initial_pose` in `nav2.yaml`).
+2. **Power.** ESP connected to the phone through the OTG adapter. Switch the hoverboard on, then the phone. The 3 low
+   beeps stop, the LIDAR spins, and after about 1 minute the stack is ready.
+3. **RViz (PC, from the repo root).**
    ```bash
    xhost +local:
    tools/docker-pc/run.sh rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz
    ```
+   The scan must line up with the map walls. If it does not, set "2D Pose Estimate" at the real position and heading.
    `libGL ... iris` errors are harmless: RViz falls back to software rendering.
-7. **Initial pose and goals (RViz).** "2D Pose Estimate" at the real robot position and heading: the scan must line
-   up with the map walls and the `map` messages stop. Then "Nav2 Goal" in free space. Keep a hand near the
-   hoverboard power button. The view lags by a few tenths of a second over WiFi.
+4. **Goals (RViz).** "Nav2 Goal" in free space. Keep a hand near the hoverboard power button. The view lags by a few
+   tenths of a second over WiFi.
 
-Do not start a stack on the PC at the same time: both use `ROS_DOMAIN_ID` 0. If the ESP link drops, restart the
-stack (step 4): the EKF keeps integrating without input and the pose becomes wrong.
+If something is missing, check from the PC:
+```bash
+ssh robot@<PHONE> 'lsusb | grep 303a; ping -c 3 192.168.7.1; systemctl is-active hoverboard-stack'
+tools/docker-pc/run.sh ros2 topic list --no-daemon --spin-time 15
+```
+Expected: `303a:4000 Espressif Device`, 3 replies, `active`, and `/scan`, `/map`, `/odom`, `/amcl_pose` among the
+topics. Only `/rosout` and `/parameter_events`: step 10 is missing on the phone, or the PC firewall blocks the phone
+(`sudo ufw allow from 192.168.1.0/24 to any port 7400:7700 proto udp`).
+
+Never start a second stack, by hand on the phone or on the PC, while the service runs. If the ESP link drops, bring
+the robot home and restart the service: the EKF keeps integrating without input and the pose becomes wrong.
 
 ## Known issues
 | Symptom | What to do |
@@ -202,4 +217,6 @@ stack (step 4): the EKF keeps integrating without input and the pose becomes wro
 | Boot stuck on the postmarketOS logo | Wait: the phone reboots by itself; otherwise hold Power for about 10 s |
 | Phone not reachable after a flash | FASTBOOT screen (Power and Volume Down), flash the saved boot image |
 | Battery `status` says charging when it is not | Trust the `capacity` trend in `/sys/class/power_supply/qcom-battery` |
+| `No hoverboard feedback on the ESP` in the stack log, no IMU data, LIDAR still | The hoverboard is off: it powers the IMU and the LIDAR, and switches itself off after about 30 minutes without driving (`INACTIVITY_TIMEOUT`). Switch it on, then restart the stack |
+| Nav2 stops by itself (`CRITICAL FAILURE ... IS DOWN`), no `map` frame, `/dev/shm` empty | `50-hoverboard-keep-ipc.conf` is missing (step 5) |
 | No USB device seen on the port (no `303a` in `lsusb`, nothing in the kernel log) although `poco-usb status` shows `host`; hoverboard beeps 3 times, LIDAR still (ESP unpowered) | Seen on 2026-12-12 in two boots, then not again. Before rebooting, if possible measure the port voltage with a USB power meter and try a USB stick; then power the phone off and on again |

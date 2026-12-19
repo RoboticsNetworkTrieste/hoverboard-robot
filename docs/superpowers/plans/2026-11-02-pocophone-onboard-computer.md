@@ -12,11 +12,14 @@ This plan runs in parallel with `2026-10-25-hoverboard-bringup-and-navigation.md
 
 ---
 
-## Status and open issues (2026-12-12)
+## Status and open issues (2026-12-19)
 
-Gates 1-4 passed on 2026-12-06. Tasks 6-8 (autostart service, `hoverboard_rviz`, documentation) are not done yet.
-On 2026-12-12 Task 9 Steps 2 and 3 were run with the stack started by hand over SSH instead of the service: the
-procedure is in `tools/phone/README.md`, "Run the robot with RViz on the PC".
+Gates 1-4 passed on 2026-12-06. Task 6 (autostart service) done on 2026-12-12, with the shared memory fix of
+2026-12-19. AMCL starts at the map origin (`set_initial_pose` in `nav2.yaml`), so a robot switched on at home needs no
+initial pose. On 2026-12-19 hoverboard and phone were switched on from cold, with nothing started by hand: the stack came
+up localized and a goal sent from RViz was reached. The procedure is in `tools/phone/README.md`.
+Still to do: Task 7 (`hoverboard_rviz`), the rest of Task 8 (only the phone README is done), Task 9 Steps 4 and 5,
+Gate 5 (Task 10).
 
 Open issues:
 - **ESP not seen on the port, two boots in a row (2026-12-12, not reproduced).** In the first two boots of the day
@@ -32,6 +35,13 @@ Open issues:
   enable command, not the real port voltage, so it cannot tell whether 5 V is out. Next time it happens, before
   rebooting: read the port voltage with a USB power meter between the OTG adapter and the cable, and try a USB
   stick. Workaround: power the phone off and on again.
+- **Shared memory deleted by logind** (closed 2026-12-19). Run as a service, Nav2 shut itself down at every start
+  (`CRITICAL FAILURE: SERVER map_server IS DOWN`), the `map` frame disappeared and `docker exec` shells got no data.
+  With `RemoveIPC=yes`, the default, logind deletes the shared memory of `robot` 10 s after its last session closes,
+  and the container shares both the uid and `/dev/shm`. Measured: `/dev/shm` from 77 to 0 entries 1 s after logind
+  removed the user, failure 6 s later. With the stack in an SSH terminal it did not happen: that session stayed open.
+  Fixed by `tools/phone/50-hoverboard-keep-ipc.conf` (`RemoveIPC=no`): 80 entries and no failure after the last
+  session closed, nor with RViz connected.
 - **DDS blocked by the phone firewall** (closed 2026-12-12). The postmarketOS input policy is `drop`, so the PC saw
   only its own topics. `tools/phone/60_ros2_dds.nft` accepts UDP 7400-7700 from `192.168.1.0/24` on `wlan*`
   (README step 10). The fallback of the spec (unicast peer) was not needed; the PC firewall (`ufw`) needed no change.
@@ -484,7 +494,7 @@ No gate. Design: `docs/superpowers/specs/2026-12-06-phone-autostart-remote-rviz-
 - Modify: `tools/docker-pc/run.sh`, `tools/docker-phone/run.sh`
 - Create: `tools/phone/hoverboard_stack.sh`, `tools/phone/hoverboard-stack.env`, `tools/phone/hoverboard-stack.service`
 
-- [ ] **Step 1: Container name and no pseudo-terminal in `run.sh`**
+- [x] **Step 1: Container name and no pseudo-terminal in `run.sh`** (2026-12-12)
 
 Replace the whole of `tools/docker-pc/run.sh` and of `tools/docker-phone/run.sh` (the two stay identical) with:
 ```bash
@@ -509,7 +519,7 @@ fi
 exec docker compose run "${run_args[@]}" humble "$@"
 ```
 
-- [ ] **Step 2: Check `run.sh` (PC)**
+- [x] **Step 2: Check `run.sh` (PC)** (2026-12-12: `ok`, `hb-name-test`, interactive shell on `/dev/pts/0`)
 
 Run: `tools/docker-pc/run.sh echo ok < /dev/null`
 Expected: `ok`, with no `the input device is not a TTY` error.
@@ -523,7 +533,7 @@ Expected: `hb-name-test`.
 
 Run: `tools/docker-pc/run.sh`, then `exit`. Expected: an interactive shell with a prompt, as before.
 
-- [ ] **Step 3: Write the start script**
+- [x] **Step 3: Write the start script** (2026-12-12)
 
 Create `tools/phone/hoverboard_stack.sh`:
 ```bash
@@ -562,7 +572,7 @@ esac
 ```
 Run: `chmod +x tools/phone/hoverboard_stack.sh`
 
-- [ ] **Step 4: Write the configuration and the unit**
+- [x] **Step 4: Write the configuration and the unit** (2026-12-12; `SuccessExitStatus=130 143` added after Step 9)
 
 Create `tools/phone/hoverboard-stack.env`:
 ```bash
@@ -597,6 +607,8 @@ EnvironmentFile=/etc/hoverboard/stack.env
 ExecStartPre=-/usr/bin/docker rm -f hoverboard-stack
 ExecStart=/home/robot/hoverboard-robot/tools/phone/hoverboard_stack.sh
 ExecStop=/usr/bin/docker stop hoverboard-stack
+# ros2 launch exits with 130 when docker stop ends it: a clean stop, not a failure
+SuccessExitStatus=130 143
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30
@@ -605,7 +617,7 @@ TimeoutStopSec=30
 WantedBy=multi-user.target
 ```
 
-- [ ] **Step 5: Check the start script (PC)**
+- [x] **Step 5: Check the start script (PC)** (2026-12-12: the three expected errors; WiFi wait 61 s)
 
 `WIFI_IF=lo` makes the WiFi wait end at once.
 Run: `WIFI_IF=lo MODE=bogus tools/phone/hoverboard_stack.sh; echo "exit $?"`
@@ -617,7 +629,7 @@ Expected: `Map 'no_such_map' not found ...`, the list of saved maps (`home_map`)
 Run: `WIFI_IF=no_such_if MODE=bogus tools/phone/hoverboard_stack.sh; echo "exit $?"`
 Expected: after 60 s `No address on no_such_if ...`, then `Unknown MODE 'bogus' ...` and `exit 1`.
 
-- [ ] **Step 6: Copy the files and the maps to the phone (PC)**
+- [x] **Step 6: Copy the files and the maps to the phone (PC)** (2026-12-12: `command -v docker` gives `/usr/sbin/docker`, but `/usr/bin/docker` exists too (merged bin folders), so the unit is unchanged)
 
 Maps are git-ignored, so the phone clone has none.
 ```bash
@@ -627,12 +639,12 @@ ssh robot@<PHONE> 'ls hoverboard-robot/ros2/hoverboard_bringup/maps; command -v 
 ```
 Expected: `home_map.pgm` and `home_map.yaml`; `/usr/bin/docker` (otherwise change the two `/usr/bin/docker` paths in the unit and report); the script executable.
 
-- [ ] **Step 7: Check `run.sh` on the phone (phone)**
+- [x] **Step 7: Check `run.sh` on the phone (phone)** (2026-12-12: `ok`)
 
 Run (from `~/hoverboard-robot`): `tools/docker-phone/run.sh echo ok < /dev/null`
 Expected: `ok`.
 
-- [ ] **Step 8: Install and start the service (phone, ask the user first)**
+- [x] **Step 8: Install and start the service (phone, ask the user first)** (2026-12-12: `active`, `NRestarts=0`, `Bridging to ESP at 192.168.7.1`, no traceback; `ldlidar` exits once at start before the bridge creates the pseudo terminal and is respawned 2 s later, as designed in `robot.launch.py`. All the listed nodes, 52 topics, `/scan` 7.0 Hz and `/odom` about 41 Hz seen from the PC. Nav2 shut itself down seconds later, found on the next runs: see "Shared memory deleted by logind" in Status)
 
 Robot as in Task 4 Step 2 (wheels lifted, ESP on the phone). The stack does not move the wheels by itself: Nav2 waits for an initial pose and a goal.
 ```bash
@@ -649,7 +661,7 @@ docker exec hoverboard-stack bash -c 'source /opt/hoverboard/ros_env.sh && ros2 
 ```
 Expected: `active`; in the log `Finished <<< hoverboard_bringup`, `Bridging to ESP at 192.168.7.1`, no traceback; the node list includes `/hoverboard_bridge`, `/ldlidar`, `/ekf_filter_node`, `/amcl`, `/map_server`, `/controller_server`, `/bt_navigator`.
 
-- [ ] **Step 9: Stop and restart (phone)**
+- [x] **Step 9: Stop and restart (phone)** (2026-12-12: stop took 10 s and gave `failed`: `ros2 launch` exits with 130 when the container is stopped; fixed with `SuccessExitStatus=130 143`: the stop then ends with `Deactivated successfully` in 10 s. Restart: `active` in 10 s, the same result as Step 8; with `set_initial_pose` AMCL sets pose 0, 0, 0 by itself 8 s after the start and the `map` frame warnings stop 3 s later)
 
 Run: `sudo systemctl stop hoverboard-stack; systemctl is-active hoverboard-stack; docker ps --format '{{.Names}}'`
 Expected: `inactive` and no `hoverboard-stack` container, within 30 s.
@@ -820,7 +832,7 @@ In the table under `## What the scripts run`, add the row:
 
 Robot on the floor in the area of `home_map`, near where mapping started. Phone on the robot so that the OTG cable cannot pull; ESP on the phone (setup P). PC on the same WiFi as the phone. Hand near the hoverboard power button whenever the robot can move.
 
-- [ ] **Step 1: Unattended boot (phone)**
+- [x] **Step 1: Unattended boot (phone)** (2026-12-19, cold power-on instead of `reboot`: service started 21 s after the kernel, Nav2 active 26 s later; `/scan` 6.9 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz; no `CRITICAL FAILURE`, `NRestarts=0`)
 
 Run: `ssh -t robot@<PHONE> sudo reboot`. Within 3 minutes: `ssh robot@<PHONE> systemctl is-active hoverboard-stack`. If the phone does not come back, see "Known issues" in `tools/phone/README.md` and count it as a failed boot.
 Then `ssh robot@<PHONE>`, `docker exec -it hoverboard-stack bash`, `source /opt/hoverboard/ros_env.sh`, and:
@@ -834,7 +846,7 @@ Expected: `active`; rates as in Gate 4 (`/scan` 7.0 Hz, `/odom` 50 Hz, `/imu/dat
 Run: `tools/docker-pc/run.sh ros2 topic list`
 Expected: among others `/scan`, `/map`, `/odom`, `/amcl_pose`. If they are missing while the phone is reachable, DDS multicast does not cross the network: stop and report. The fallback (Fast DDS unicast peer) is decided with the user, see section 3 of the spec.
 
-- [x] **Step 3: RViz and one goal (PC)** (2026-12-12: map, scan and pose shown; after the initial pose the `map` frame warnings stopped; several goals reached. RViz in software rendering, no GPU in the container. Delay not measured)
+- [x] **Step 3: RViz and one goal (PC)** (2026-12-12: map, scan and pose shown; after the initial pose the `map` frame warnings stopped; several goals reached. RViz in software rendering, no GPU in the container. Delay not measured. 2026-12-19, autostarted stack, no initial pose given: goal 2.9 m away reached in 14 s)
 
 Run: `hoverboard_rviz`
 Expected: the map and the scan appear. Set "2D Pose Estimate" at the real robot position; the scan must line up with the map walls. Send a "Nav2 Goal" about 1 m ahead, in free space. Expected: the robot reaches it and stops. Note the delay seen in RViz (WiFi RTT is about 150 ms).
@@ -978,7 +990,7 @@ Fill in while running the plan.
 | 2. USB host and ESP network | 2026-12-06 | Pass in setup P (setup E not tested) | ESP `303a:4000` via `cdc_ncm`, `192.168.7.2` by DHCP; 100 pings 0% loss, RTT avg 5.0 ms, max 6.4 ms (PC: 2.3 / 3.9 ms); 3 of 3 replugs and 1 reboot with the ESP connected recovered; port voltage and ESP current not measured (no tool reached the pins, no power meter); battery 46% to 35% in about 1 h of bench work. Open: since host mode, WiFi failed to start on 2 boots (`ath10k ... -110`) and 1 boot hung at the logo and rebooted by itself; with the phone reachable only over WiFi, unattended boots are not yet reliable |
 | 3. Link quality | 2026-12-06 | Pass | setup P; 0 lost / 56846 received in 300 s (PC: 0 / 3000); 0 `CMD_TIMEOUT`; `HOVER_OK` and `IMU_OK` throughout; link cut: wheels stopped at once by eye, about 0.4 s from the ticks; link back by itself |
 | 4. ROS2 container | 2026-12-06 | Pass | `tools/docker-phone` (`ros:humble`, arm64): image and workspace build 691 s, image 3.37 GB; `/scan` 7.0 Hz, `/odom` 50.0 Hz, `/imu/data` 50.2 Hz, the same as on the development PC (7.0 / 50 / 50.2); load average 0.85 on 8 cores with the bridge and the LIDAR driver |
-| Autostart and remote RViz (Task 9) | 2026-12-12 | Partial: Steps 2 and 3 pass with the stack started by hand; Steps 1 and 4 need Task 6; Step 5 not run (hot plug worked in a manual check, see Status) | `/scan` 7.0 Hz, `/odom` about 50 Hz seen from the PC; DDS needed `60_ros2_dds.nft` on the phone; goals reached. To measure: boot to `active` time; `/scan`, `/odom`, `/imu/data` rates; topics seen from the PC; goal reached; stop/start; ESP connected after boot |
+| Autostart and remote RViz (Task 9) | 2026-12-19 | Partial: Steps 1 to 3 pass; Step 4 (stop and start with RViz open) and Step 5 (ESP plugged in after the boot, with the service) not run | `/scan` 7.0 Hz, `/odom` about 50 Hz seen from the PC; DDS needed `60_ros2_dds.nft` on the phone; goals reached. Service active 21 s after the kernel start, Nav2 ready 26 s later; `/imu/data` 50.2 Hz |
 | 5. Load, temperature, power | | | 5 min, navigation stack + RViz + 4 stress workers: `/scan` rate, lost, peak temperature, `cpu4` end/max, mean power, autonomy, `capacity` drop |
 
 ## Out of scope
