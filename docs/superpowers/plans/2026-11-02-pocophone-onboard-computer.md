@@ -18,8 +18,8 @@ Gates 1-4 passed on 2026-12-06. Task 6 (autostart service) done on 2026-12-12, w
 2026-12-19. AMCL starts at the map origin (`set_initial_pose` in `nav2.yaml`), so a robot switched on at home needs no
 initial pose. On 2026-12-19 hoverboard and phone were switched on from cold, with nothing started by hand: the stack came
 up localized and a goal sent from RViz was reached. The procedure is in `tools/phone/README.md`.
-Still to do: Task 7 (`hoverboard_rviz`), the rest of Task 8 (only the phone README is done), Task 9 Steps 4 and 5,
-Gate 5 (Task 10).
+Task 7 (`hoverboard_rviz`) done on 2026-12-19. Still to do: the rest of Task 8 (the two container READMEs), Task 9
+Steps 4 and 5, Gate 5 (Task 10).
 
 Open issues:
 - **ESP not seen on the port, two boots in a row (2026-12-12, not reproduced).** In the first two boots of the day
@@ -144,8 +144,6 @@ tools/phone/hoverboard-stack.env    create: mode, map and ESP address read by th
 tools/phone/hoverboard_stack.sh     create: waits for WiFi, then runs the start script of the mode (Task 6)
 tools/docker-pc/run.sh              modify: optional container name, no pseudo-terminal without one (Task 6)
 tools/docker-phone/run.sh           modify: the same (Task 6)
-tools/docker-pc/hoverboard_rviz     create: RViz with the Nav2 view, installed in the PC image (Task 7)
-tools/docker-pc/Dockerfile          modify: installs hoverboard_rviz (Task 7)
 scripts/hoverboard_rviz.sh          create: opens RViz in the PC container from the host (Task 7)
 tools/phone/README.md, tools/docker-pc/README.md, tools/docker-phone/README.md, ros2/README.md
                                     modify: autostart and remote RViz (Task 8)
@@ -671,43 +669,20 @@ Run: `sudo systemctl start hoverboard-stack`, then after 1 minute repeat the che
 
 ### Task 7: `hoverboard_rviz` on the PC
 
-No gate. Design: section 2 of the spec.
+No gate. Design: section 2 of the spec, without the second command inside the container: it would need an image rebuild
+and only helps from a container shell.
 
 **Files:**
-- Create: `tools/docker-pc/hoverboard_rviz`, `scripts/hoverboard_rviz.sh`
-- Modify: `tools/docker-pc/Dockerfile`
+- Create: `scripts/hoverboard_rviz.sh`
 
-- [ ] **Step 1: The command in the container**
-
-Create `tools/docker-pc/hoverboard_rviz`:
-```bash
-#!/usr/bin/env bash
-# RViz with the Nav2 view (initial pose, goals), on the stack running on this host or on the robot over the network.
-exec rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz "$@"
-```
-Run: `chmod +x tools/docker-pc/hoverboard_rviz`
-
-In `tools/docker-pc/Dockerfile`, replace:
-```dockerfile
-COPY ros_env.sh entrypoint.sh /opt/hoverboard/
-RUN chmod +x /opt/hoverboard/entrypoint.sh \
-```
-with:
-```dockerfile
-COPY ros_env.sh entrypoint.sh /opt/hoverboard/
-COPY hoverboard_rviz /usr/local/bin/
-RUN chmod +x /opt/hoverboard/entrypoint.sh /usr/local/bin/hoverboard_rviz \
-```
-
-- [ ] **Step 2: The command on the host**
+- [x] **Step 1: The command on the host** (2026-12-19)
 
 Create `scripts/hoverboard_rviz.sh`:
 ```bash
 #!/usr/bin/env bash
-# Opens RViz on this PC, in the tools/docker-pc container, on the stack running on the robot phone or on this PC.
+# Opens RViz on this PC, in the tools/docker-pc container, on the stack running on the robot or on this PC.
 # Link it once as a command: ln -s "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz
 set -euo pipefail
-# The phone image has no RViz, so this does not use common.sh, which picks the container by architecture.
 REPO_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 
 if [[ -z "${DISPLAY:-}" ]]; then
@@ -715,19 +690,15 @@ if [[ -z "${DISPLAY:-}" ]]; then
     exit 1
 fi
 xhost +local: > /dev/null
-exec "$REPO_ROOT/tools/docker-pc/run.sh" hoverboard_rviz "$@"
+exec "$REPO_ROOT/tools/docker-pc/run.sh" \
+    rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz "$@"
 ```
-Run: `chmod +x scripts/hoverboard_rviz.sh`
+Run: `chmod +x scripts/hoverboard_rviz.sh && ln -s "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz`
 
-- [ ] **Step 3: Build and check (PC)**
+- [x] **Step 2: Check (PC)** (2026-12-19: map received from the autostarted stack 5 s after the launch)
 
-Run: `tools/docker-pc/run.sh --build which hoverboard_rviz`
-Expected: `/usr/local/bin/hoverboard_rviz`; only the last layers are rebuilt.
-
-Run: `mkdir -p ~/.local/bin && ln -sf "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz && (cd /tmp && hoverboard_rviz)`
-Expected: RViz opens with the Nav2 panels and the "2D Pose Estimate" and "Nav2 Goal" tools (no data: no stack runs). Close it. Running it from `/tmp` checks that the link works from any folder.
-
-Run: `tools/docker-pc/run.sh`, then in it `hoverboard_rviz`. Expected: the same window. Close it and `exit`.
+Run, with the robot on: `cd /tmp && hoverboard_rviz`. Expected: RViz opens with the Nav2 view and shows the map.
+Running it from `/tmp` checks that the link works from any folder.
 
 ---
 

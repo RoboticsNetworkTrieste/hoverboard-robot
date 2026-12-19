@@ -188,10 +188,9 @@ Navigation on the saved map, with the stack started by the phone at boot. The PC
    (`initial_pose` in `nav2.yaml`).
 2. **Power.** ESP connected to the phone through the OTG adapter. Switch the hoverboard on, then the phone. The 3 low
    beeps stop, the LIDAR spins, and after about 1 minute the stack is ready.
-3. **RViz (PC, from the repo root).**
+3. **RViz (PC).** `scripts/hoverboard_rviz.sh` from the repo root. To have it as a command in any folder, link it once:
    ```bash
-   xhost +local:
-   tools/docker-pc/run.sh rviz2 -d /opt/ros/humble/share/nav2_bringup/rviz/nav2_default_view.rviz
+   ln -s "$PWD/scripts/hoverboard_rviz.sh" ~/.local/bin/hoverboard_rviz
    ```
    The scan must line up with the map walls. If it does not, set "2D Pose Estimate" at the real position and heading.
    `libGL ... iris` errors are harmless: RViz falls back to software rendering.

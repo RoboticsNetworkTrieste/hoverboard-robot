@@ -52,6 +52,7 @@ If the scan does not line up, drive a little with `scripts/teleop.sh` until the 
 | `scripts/start_navigation.sh <map name> [esp_host]` | `ros2 launch hoverboard_bringup stack_navigation.launch.py map:=<map yaml>` |
 | `scripts/save_map.sh <map name>` | `ros2 run nav2_map_server map_saver_cli -f <path>` |
 | `scripts/teleop.sh` | `ros2 run teleop_twist_keyboard teleop_twist_keyboard` |
+| `scripts/hoverboard_rviz.sh` | `rviz2` with the Nav2 view, always on the PC, on the stack of the robot or of this PC |
 
 RViz starts when a display is available; `RVIZ=false scripts/start_mapping.sh` disables it.
 The launch files of `hoverboard_bringup`, which can also be run from a container shell (`tools/docker-pc/run.sh`):
